@@ -132,7 +132,7 @@ export const useTokenStore = defineStore('token', () => {
   }
 
   // Normalize license key: trim whitespace, convert to uppercase, remove extra spaces
-  // Preserve dashes for Lemon Squeezy format (e.g., E7C4B885-2F81-4836-ABB6-EE39A48FF428)
+  // Keep the separators in Lemon Squeezy license keys.
   // No format validation - all validation is done by backend
   function normalizeLicenseKey(key: string): string {
     if (!key) return ''
