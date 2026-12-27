@@ -69,8 +69,8 @@ describe('ledger writes', () => {
     expect(await balance()).toBe(100)
     expect(await tx.getAll()).toHaveLength(4)
   })
-  it('does not leave an expense after a failed split write', async () => {
-    await tx.create(payment(100, 'income'))
+  it('does not leave a negative balance after a failed split write', async () => {
+    await tx.create(payment(10, 'income'))
     const original = Storage.prototype.setItem
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
       if (key === 'financial_tracker_splits') throw new Error('quota')
@@ -90,7 +90,7 @@ describe('ledger writes', () => {
         MAIN_POCKET_ID,
       ),
     ).rejects.toThrow('quota')
-    expect(await balance()).toBe(100)
+    expect(await balance()).toBe(10)
     expect(splits.getAll()).toEqual([])
   })
 })
@@ -155,9 +155,12 @@ it('checks split edits and preserves both records on failure', async () => {
     ],
     MAIN_POCKET_ID,
   )
-  await expect(splits.update(split.id, { total_bill: 250 })).rejects.toThrow('INSUFFICIENT')
-  expect(splits.getById(split.id)?.total_bill).toBe(100)
-  expect(await balance()).toBe(50)
+  const edited = await splits.update(split.id, { total_bill: 250 })
+  expect(edited.expense_id).toBe(split.expense_id)
+  expect(await balance()).toBe(-25)
+  await expect(splits.update(split.id, { total_bill: -1 })).rejects.toThrow()
+  expect(splits.getById(split.id)).toEqual(edited)
+  expect(await balance()).toBe(-25)
   await splits.delete(split.id)
   expect(await balance()).toBe(100)
 })
@@ -311,5 +314,113 @@ describe('split adjustments and tracking', () => {
     expect(await balance()).toBe(100000 - row.my_portion)
     await expect(splits.update(row.id, { discount: 72451 })).rejects.toThrow()
     expect(splits.getById(row.id)).toEqual(row)
+  })
+})
+
+describe('split bill with a negative pocket balance', () => {
+  const people = [
+    { name: 'Kamu', amount: 0, isMe: true },
+    { name: 'Dara', amount: 0 },
+  ]
+  const bill = (total: number, pocket = MAIN_POCKET_ID) =>
+    splits.create('Kafe', total, 0, 0, false, people, pocket)
+
+  it('posts only my share and offsets partial and excess income without a repayment row', async () => {
+    const split = await bill(100000)
+    expect(await balance()).toBe(-50000)
+    await splits.setPayment(split, 'Dara', true)
+    expect(await balance()).toBe(-50000)
+    await tx.create(payment(20000, 'income'))
+    expect(await balance()).toBe(-30000)
+    await tx.create(payment(45000, 'income'))
+    expect(await balance()).toBe(15000)
+    expect(await tx.getAll()).toMatchObject([
+      { type: 'expense', amount: 50000, referenceId: split.id, id: split.expense_id },
+      { type: 'income', amount: 20000 },
+      { type: 'income', amount: 45000 },
+    ])
+    await expect(tx.create(payment(15001))).rejects.toThrow('INSUFFICIENT_POCKET_BALANCE')
+    await tx.create(payment(15000))
+    expect(await balance()).toBe(0)
+  })
+
+  it('keeps deficits in the selected pocket across multiple splits, updates, moves and deletes', async () => {
+    const other = createPocket({ name: 'Jajan', icon: 'B', type: 'spending' })
+    await tx.create(payment(10000, 'income'))
+    const first = await bill(50000)
+    const second = await bill(30000)
+    expect(await balance()).toBe(-30000)
+    await tx.create({ ...payment(10000, 'income'), pocketId: other.id })
+    expect(await balance()).toBe(-30000)
+    const edited = await splits.update(first.id, { total_bill: 70000 })
+    expect(edited.expense_id).toBe(first.expense_id)
+    expect(await balance()).toBe(-40000)
+    await splits.update(first.id, { pocket_id: other.id })
+    expect(computePocketBalances(await tx.getAll())).toMatchObject({
+      [MAIN_POCKET_ID]: -5000,
+      [other.id]: -25000,
+    })
+    await splits.delete(second.id)
+    expect(await balance()).toBe(10000)
+    await tx.create({ ...payment(25000, 'income'), pocketId: other.id })
+    expect(computePocketBalances(await tx.getAll())[other.id]).toBe(0)
+    expect((await tx.getAll()).filter((row) => row.referenceType === 'split')).toHaveLength(1)
+  })
+
+  it('accepts shared receipt items but never grants overdraft to other writers or forged references', async () => {
+    const split = await splits.createItemized(
+      'Struk',
+      [{ name: 'Pizza', participant_name: 'Kamu', price: 50000, shared: true }],
+      people,
+      10,
+      0,
+      false,
+      MAIN_POCKET_ID,
+      false,
+      5000,
+    )
+    const other = createPocket({ name: 'Lain', icon: 'B', type: 'spending' })
+    const goal = createGoal({ name: 'A', icon: 'A', targetAmount: 100, durationMonths: 2 })
+    await tx.create({ ...payment(100, 'income'), goalId: goal.id })
+    expect(await balance()).toBe(-25000)
+    await expect(tx.create(payment(1))).rejects.toThrow('INSUFFICIENT_POCKET_BALANCE')
+    await expect(
+      tx.create({ ...payment(1), referenceType: 'split', referenceId: split.id }),
+    ).rejects.toThrow('INSUFFICIENT_POCKET_BALANCE')
+    await expect(tx.createTransfer(MAIN_POCKET_ID, other.id, 1)).rejects.toThrow('INSUFFICIENT')
+    await expect(tx.createTransferToGoal(MAIN_POCKET_ID, goal.id, 1)).rejects.toThrow(
+      'INSUFFICIENT',
+    )
+    await expect(tx.createWithdrawalFromGoal(goal.id, MAIN_POCKET_ID, 101)).rejects.toThrow(
+      'INSUFFICIENT_GOAL_BALANCE',
+    )
+    recurring.create(schedule)
+    expect((await recurring.processDueItems()).count).toBe(0)
+    expect(await balance()).toBe(-25000)
+    await tx.delete(split.expense_id!)
+    expect((await balance()) ?? 0).toBe(0)
+    expect(splits.getAll()).toHaveLength(0)
+  })
+
+  it('rejects unsafe cumulative amounts and invalid pockets without leaving a split behind', async () => {
+    const draft = {
+      mode: 'custom' as const,
+      place_name: '',
+      pocket_id: MAIN_POCKET_ID,
+      total_bill: Number.MAX_SAFE_INTEGER,
+      tax_percent: 0,
+      service_percent: 0,
+      exclude_service_for_me: false,
+      participants: [
+        { name: 'Kamu', isMe: true, amount: Number.MAX_SAFE_INTEGER },
+        { name: 'Dara', amount: 0 },
+      ],
+    }
+    await splits.save(draft)
+    await expect(bill(10)).rejects.toThrow('Saldo tidak valid')
+    await expect(bill(100, 'missing')).rejects.toThrow('Kantong tidak ditemukan')
+    expect(await balance()).toBe(-Number.MAX_SAFE_INTEGER)
+    expect(splits.getAll()).toHaveLength(1)
+    expect(await tx.getAll()).toHaveLength(1)
   })
 })

@@ -95,27 +95,28 @@ export async function exportToPDF(transactions: Transaction[], summary?: {
   totalIncome: number
   totalExpenses: number
   balance: number
-}, filename = 'transactions.pdf') {
+}, filename = 'transactions.pdf', locale = 'en') {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'),import('jspdf-autotable')])
   const doc = new jsPDF()
 
+  const id = locale === 'id'
   // Title
   doc.setFontSize(18)
-  doc.text('Financial Transactions Report', 14, 20)
+  doc.text(id ? 'Riwayat transaksi' : 'Transaction history', 14, 20)
 
   // Summary section
   if (summary) {
     doc.setFontSize(12)
-    doc.text('Summary', 14, 35)
+    doc.text(id ? 'Ringkasan' : 'Summary', 14, 35)
     doc.setFontSize(10)
-    doc.text(`Total Income: ${formatIDR(summary.totalIncome)}`, 14, 42)
-    doc.text(`Total Expenses: ${formatIDR(summary.totalExpenses)}`, 14, 49)
-    doc.text(`Balance: ${formatIDR(summary.balance)}`, 14, 56)
+    doc.text(`${id ? 'Total pemasukan' : 'Total Income'}: ${formatIDR(summary.totalIncome)}`, 14, 42)
+    doc.text(`${id ? 'Total pengeluaran' : 'Total Expenses'}: ${formatIDR(summary.totalExpenses)}`, 14, 49)
+    doc.text(`${id ? 'Selisih' : 'Balance'}: ${formatIDR(summary.balance)}`, 14, 56)
   }
 
   // Prepare table data
   const tableData = transactions.map((t) => {
-    const type = t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense'
+    const type = t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? (id ? 'Pemasukan' : 'Income') : (id ? 'Pengeluaran' : 'Expense')
     return [
       new Date(t.date.slice(0,10)+'T00:00:00').toLocaleDateString('id-ID'),
       type,
@@ -128,19 +129,19 @@ export async function exportToPDF(transactions: Transaction[], summary?: {
   // Add table
   autoTable(doc, {
     startY: summary ? 62 : 30,
-    head: [['Date', 'Type', 'Description', 'Category', 'Amount']],
+    head: [id ? ['Tanggal', 'Tipe', 'Deskripsi', 'Kategori', 'Nominal'] : ['Date', 'Type', 'Description', 'Category', 'Amount']],
     body: tableData,
     styles: {
       fontSize: 8,
       cellPadding: 2,
     },
     headStyles: {
-      fillColor: [66, 184, 131], // Brand color
+      fillColor: [121, 85, 60],
       textColor: 255,
       fontStyle: 'bold',
     },
     alternateRowStyles: {
-      fillColor: [245, 247, 250],
+      fillColor: [248, 247, 245],
     },
     columnStyles: {
       0: { cellWidth: 30 },

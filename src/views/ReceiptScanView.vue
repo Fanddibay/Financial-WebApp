@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import SplitProgress from '@/components/split/SplitProgress.vue'
+import BillPosting from '@/components/split/BillPosting.vue'
+import { useTransactionStore } from '@/stores/transaction'
 import BillFees from '@/components/split/BillFees.vue'
 import BillAvatar from '@/components/split/BillAvatar.vue'
 import BillReview from '@/components/split/BillReview.vue'
@@ -13,12 +16,14 @@ import ReceiptGuide from '@/components/transactions/ReceiptGuide.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import CurrencyInput from '@/components/ui/CurrencyInput.vue'
 import { formatIDR } from '@/utils/currency'
+import ReceiptCheck from '@/components/transactions/ReceiptCheck.vue'
+import type { ReceiptParseResult } from '@/utils/receiptParser'
 import { extractReceiptItems } from '@/services/receiptOcrService'
 import { useSplitStore } from '@/stores/split'
 import { usePocketStore } from '@/stores/pocket'
 import { useTokenStore } from '@/stores/token'
 import { usePocketLimits } from '@/composables/usePocketLimits'
-import { computeItemizedParticipantShares } from '@/services/splitService'
+import { computeItemizedParticipantShares, getMyPortion } from '@/services/splitService'
 
 import { MAIN_POCKET_ID } from '@/services/pocketService'
 import type { Split, SplitItem } from '@/types/split'
@@ -30,11 +35,12 @@ const route = useRoute()
 const router = useRouter()
 const splitStore = useSplitStore()
 const pocketStore = usePocketStore()
+const transactions = useTransactionStore()
 const tokenStore = useTokenStore()
 const { getActivePockets } = usePocketLimits()
 const toast = useToastStore()
 
-type Step = 'capture' | 'review' | 'people' | 'assign' | 'tax' | 'summary' | 'success'
+type Step = 'capture' | 'review' | 'people' | 'assign' | 'summary' | 'success'
 
 interface ReviewRow {
   id: string
@@ -42,6 +48,7 @@ interface ReviewRow {
   qty: number
   unit_price: number
   shared?: boolean
+  divided?: boolean
 }
 
 interface ParticipantRow {
@@ -63,9 +70,14 @@ const processing = ref(false)
 const ocrError = ref<string | null>(null)
 const showBlurWarning = ref(false)
 
-const detectedTotal = ref(0)
+const scanResult = ref<ReceiptParseResult>()
+const detectedTotal = computed(() => scanResult.value?.detectedAmount ?? 0)
+const confirmed = ref(false)
 const reviewItems = ref<ReviewRow[]>([])
-const participants = ref<ParticipantRow[]>([{ id: genId(), name: t('split.you'), isMe: true }])
+const participants = ref<ParticipantRow[]>([
+  { id: genId(), name: t('split.you'), isMe: true },
+  { id: genId(), name: '', isMe: false },
+])
 /** itemId -> participant id -> qty assigned (allows splitting one item across people when qty > 1) */
 const allocation = ref<Record<string, Record<string, number>>>({})
 
@@ -89,13 +101,7 @@ function effectiveQty(row: ReviewRow): number {
 const activePockets = computed(() =>
   getActivePockets(pocketStore.pockets, tokenStore.isLicenseActive),
 )
-const effectivePocketId = computed(
-  () =>
-    activePockets.value.find((p) => p.id === pocketId.value)?.id ??
-    activePockets.value[0]?.id ??
-    MAIN_POCKET_ID,
-)
-
+const pocket = computed(() => activePockets.value.find((p) => p.id === pocketId.value))
 const reviewValid = computed(() => {
   if (reviewItems.value.length === 0) return false
   return (
@@ -205,15 +211,24 @@ const serviceAmount = computed(() => Math.round((subtotal.value * servicePercent
 const finalTotal = computed(
   () => subtotal.value + taxAmount.value + serviceAmount.value - discount.value,
 )
-const selectedAssignPerson = ref<string | null>(null)
-const selectedPerson = computed(
+const requiresCheck = computed(
   () =>
-    participants.value.find((p) => p.id === selectedAssignPerson.value) ?? participants.value[0],
+    !!detectedTotal.value &&
+    (finalTotal.value !== detectedTotal.value || scanResult.value?.confidenceLevel !== 'high'),
 )
-
-function subtotalForPerson(personId: string): number {
-  const index = participants.value.findIndex((p) => p.id === personId)
-  return computedParticipants.value[index]?.subtotal ?? 0
+watch([finalTotal, scanResult, step], () => {
+  confirmed.value = false
+})
+function assignedTo(row: ReviewRow) {
+  if (row.shared) return 'shared'
+  if (row.divided) return 'portions'
+  return Object.keys(allocation.value[row.id] ?? {})[0] ?? ''
+}
+function assignOrder(row: ReviewRow, value: string) {
+  row.shared = value === 'shared'
+  row.divided = value === 'portions'
+  if (row.shared || row.divided) return
+  allocation.value[row.id] = value ? { [value]: row.qty } : {}
 }
 
 function setAllocationQty(itemId: string, personId: string, qty: number) {
@@ -290,11 +305,11 @@ function runOcr() {
   processing.value = true
   ocrError.value = null
   showBlurWarning.value = false
-  extractReceiptItems(selectedFile.value)
+  extractReceiptItems(selectedFile.value, previewUrl.value ?? undefined)
     .then((res) => {
       const rows: ReviewRow[] = res.items.map((i) => ({
         id: genId(),
-        name: i.name,
+        name: res.parseResult.items?.length ? i.name : t('bill.receiptItem'),
         qty: i.qty,
         unit_price: i.unit_price,
       }))
@@ -306,7 +321,12 @@ function runOcr() {
           unit_price: res.parseResult.detectedAmount || 0,
         })
       }
-      detectedTotal.value = res.parseResult.detectedAmount
+      scanResult.value = res.parseResult
+      discount.value = res.parseResult.billDiscount ?? 0
+      taxPercent.value = 0
+      servicePercent.value = 0
+      splitTaxAndServiceEqually.value = false
+      excludeServiceForMe.value = false
       allocation.value = {}
       reviewItems.value = rows
       if (res.confidence < 50 && res.text.trim().length > 20) {
@@ -315,7 +335,12 @@ function runOcr() {
       step.value = 'review'
     })
     .catch((err) => {
-      ocrError.value = err?.message ?? t('receiptScan.ocrFailedMessage')
+      ocrError.value =
+        err?.message === 'Image too small'
+          ? t('scanner.imageTooSmall')
+          : err?.message === 'OCR timeout'
+            ? t('scanner.workerTimeout')
+            : t('receiptScan.ocrFailedMessage')
     })
     .finally(() => {
       processing.value = false
@@ -335,7 +360,10 @@ function removeReviewRow(id: string) {
 
 function updateReviewRow(id: string, updates: Partial<ReviewRow>) {
   const old = reviewItems.value.find((row) => row.id === id)
-  if (updates.qty !== undefined && old?.qty !== updates.qty) delete allocation.value[id]
+  if (updates.qty !== undefined && old?.qty !== updates.qty) {
+    delete allocation.value[id]
+    updates.divided = false
+  }
   reviewItems.value = reviewItems.value.map((r) => (r.id === id ? { ...r, ...updates } : r))
 }
 
@@ -346,8 +374,13 @@ function onQtyBlur(row: ReviewRow) {
 }
 
 function addParticipant() {
-  if (participants.value.some((p) => !p.name.trim())) return
-  participants.value = [...participants.value, { id: genId(), name: '', isMe: false }]
+  let person = participants.value.find((p) => !p.name.trim())
+  if (!person) {
+    person = { id: genId(), name: '', isMe: false }
+    participants.value.push(person)
+  }
+  const id = person.id
+  nextTick(() => document.getElementById(id)?.focus())
 }
 
 function removeParticipant(index: number) {
@@ -373,9 +406,11 @@ const peopleValid = computed(
     participants.value.every((person) => person.name.trim()),
 )
 
-watch(step, (current) => {
-  nextTick(() => document.querySelector('.app-shell > main')?.scrollTo({ top: 0 }))
-  if (current === 'assign') selectedAssignPerson.value = selectedPerson.value?.id ?? null
+const stepBody = ref<HTMLElement>()
+watch(step, async () => {
+  await nextTick()
+  document.querySelector('.app-shell > main')?.scrollTo({ top: 0 })
+  stepBody.value?.focus({ preventScroll: true })
 })
 
 function goBack() {
@@ -383,8 +418,7 @@ function goBack() {
   if (step.value === 'review') step.value = 'capture'
   else if (step.value === 'people') step.value = 'review'
   else if (step.value === 'assign') step.value = 'people'
-  else if (step.value === 'tax') step.value = 'assign'
-  else if (step.value === 'summary') step.value = 'tax'
+  else if (step.value === 'summary') step.value = 'assign'
 }
 
 function nextStep() {
@@ -392,18 +426,20 @@ function nextStep() {
   else if (step.value === 'people' && peopleValid.value) {
     for (const person of participants.value) person.name = person.name.trim()
     step.value = 'assign'
-  } else if (step.value === 'assign' && allFullyAssigned.value) step.value = 'tax'
-  else if (step.value === 'tax' && validRates.value) step.value = 'summary'
+  } else if (step.value === 'assign' && allFullyAssigned.value && validRates.value)
+    step.value = 'summary'
 }
 
 async function submitSplit() {
   if (
     splitStore.loading ||
     step.value !== 'summary' ||
+    (requiresCheck.value && !confirmed.value) ||
     !reviewValid.value ||
     !peopleValid.value ||
     !allFullyAssigned.value ||
-    !validRates.value
+    !validRates.value ||
+    !pocket.value
   )
     return
   if (!tokenStore.canUseSplitBill()) {
@@ -423,19 +459,15 @@ async function submitSplit() {
       taxPercent.value,
       servicePercent.value,
       excludeServiceForMe.value,
-      effectivePocketId.value,
+      pocket.value.id,
       splitTaxAndServiceEqually.value,
       discount.value,
     )
     createdSplit.value = split
     step.value = 'success'
     tokenStore.recordSplitBillUse()
-  } catch (error) {
-    toast.error(
-      error instanceof Error && error.message === 'INSUFFICIENT_POCKET_BALANCE'
-        ? t('pocket.insufficientBalanceTitle')
-        : t('transaction.saveFailed'),
-    )
+  } catch {
+    toast.error(t('transaction.saveFailed'))
   }
 }
 
@@ -446,18 +478,18 @@ function handleDone() {
 const stepTitles: Record<Step, string> = {
   capture: t('mobile.capture'),
   review: t('receiptScan.reviewTitle'),
-  people: t('receiptScan.addPeopleTitle'),
-  assign: t('receiptScan.assignTitle'),
-  tax: t('receiptScan.taxServiceTitle'),
-  summary: t('split.summaryTitle'),
+  people: t('easySplit.people'),
+  assign: t('easySplit.assign'),
+  summary: t('bill.review'),
   success: t('bill.saved'),
 }
 
-const stepOrder: Step[] = ['capture', 'review', 'people', 'assign', 'tax', 'summary', 'success']
+const stepOrder: Step[] = ['review', 'people', 'assign', 'summary']
 const currentStepIndex = computed(() => stepOrder.indexOf(step.value))
 
 onMounted(() => {
   pocketStore.fetchPockets()
+  void transactions.fetchTransactions()
   if (step.value === 'capture' && route.query.mode) {
     nextTick(() => triggerFileInput())
   }
@@ -472,27 +504,20 @@ onMounted(() => {
       :on-back="goBack"
     />
 
-    <!-- Progress steps: Review → People → Assign → Tax → Summary -->
+    <SplitProgress
+      v-if="currentStepIndex >= 0"
+      class="mx-auto max-w-lg"
+      :now="currentStepIndex + 1"
+      :total="stepOrder.length"
+    />
     <div
-      v-if="step !== 'capture' && step !== 'success'"
-      class="scan-progress flex items-center justify-center gap-1 border-b border-slate-200 bg-white px-2 py-2 dark:border-slate-700 dark:bg-slate-800"
+      ref="stepBody"
+      :key="step"
+      tabindex="-1"
+      role="group"
+      :aria-label="stepTitles[step]"
+      class="mx-auto max-w-lg pb-12 pt-4 reveal-section"
     >
-      <span
-        v-for="(s, i) in ['review', 'people', 'assign', 'tax', 'summary']"
-        :key="s"
-        :aria-current="step === s ? 'step' : undefined"
-        :class="[
-          'rounded-full px-2 py-0.5 text-xs font-medium',
-          currentStepIndex >= stepOrder.indexOf(s as Step)
-            ? 'bg-brand/20 text-brand dark:bg-brand/30'
-            : 'bg-slate-200 text-slate-500 dark:bg-slate-600',
-        ]"
-      >
-        {{ i + 1 }}
-      </span>
-    </div>
-
-    <div class="mx-auto max-w-lg pb-12 pt-4">
       <!-- Step: Capture (no back; file picker opens automatically) -->
       <div
         v-if="step === 'capture'"
@@ -532,7 +557,11 @@ onMounted(() => {
           <div
             class="overflow-hidden rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800"
           >
-            <img :src="previewUrl" :alt="t('access.photo')" class="h-auto w-full object-contain max-h-72" />
+            <img
+              :src="previewUrl"
+              :alt="t('access.photo')"
+              class="h-auto w-full object-contain max-h-72"
+            />
           </div>
 
           <div class="flex flex-wrap gap-2">
@@ -606,18 +635,17 @@ onMounted(() => {
           {{ t('receiptScan.reviewSubtitle') }}
         </p>
 
-        <div class="rounded-[20px] bg-[var(--subtle)] p-4 text-sm" aria-live="polite">
-          <p class="flex flex-wrap justify-between gap-2">
-            {{ t('split.subtotal') }}
-            <strong class="tabular-nums">{{ formatIDR(subtotal) }}</strong>
-          </p>
-          <template v-if="detectedTotal > 0 && subtotal !== detectedTotal">
-            <p class="mt-1 flex flex-wrap justify-between gap-2">
-              {{ t('mobile.receiptTotal') }}
-              <strong class="tabular-nums">{{ formatIDR(detectedTotal) }}</strong>
+        <div class="rounded-[20px] bg-[var(--subtle)] p-4 text-sm">
+          <ReceiptCheck v-if="scanResult" :result="scanResult" />
+          <div v-if="!detectedTotal || finalTotal !== detectedTotal" role="status">
+            <p class="mt-2 flex flex-wrap justify-between gap-2">
+              {{ t('split.finalTotal')
+              }}<strong class="tabular-nums">{{ formatIDR(finalTotal) }}</strong>
             </p>
-            <p class="mt-2 text-[var(--coffee)]">{{ t('mobile.checkReceipt') }}</p>
-          </template>
+            <p v-if="detectedTotal" class="mt-2 text-[var(--coffee)]">
+              {{ t('mobile.checkReceipt') }}
+            </p>
+          </div>
         </div>
         <div class="space-y-2">
           <div v-for="row in reviewItems" :key="row.id" class="card space-y-3">
@@ -689,12 +717,6 @@ onMounted(() => {
 
       <!-- Step: People -->
       <div v-else-if="step === 'people'" class="space-y-4">
-        <p class="text-sm text-slate-600 dark:text-slate-400">
-          {{ t('receiptScan.tipAssignMultiple') }}
-        </p>
-        <p v-if="participants.length < 2" class="text-sm text-[var(--coffee)]">
-          {{ t('mobile.secondPerson') }}
-        </p>
         <p v-if="duplicateName" role="alert" class="text-sm text-red-700 dark:text-red-300">
           {{ t('mobile.uniqueNames') }}
         </p>
@@ -706,19 +728,23 @@ onMounted(() => {
             class="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800"
           >
             <BillAvatar :name="p.name" :index="idx" />
+            <strong v-if="p.isMe" class="text-sm">{{ t('split.you') }}</strong>
             <input
+              v-else
               v-model="p.name"
-              :aria-label="t('split.participantName')"
+              :id="p.id"
+              :aria-label="t('split.participantName') + ' ' + (idx + 1)"
               type="text"
-              :placeholder="p.isMe ? t('split.you') : t('split.participantNamePlaceholder')"
-              :readonly="p.isMe"
-              class="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100"
+              maxlength="60"
+              autocomplete="off"
+              :placeholder="t('bill.friend')"
+              class="min-h-11 min-w-0 flex-1 rounded-xl border-0 bg-[var(--subtle)] px-3"
             />
             <button
               v-if="!p.isMe"
               type="button"
               class="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-slate-700 dark:hover:text-red-400"
-              :aria-label="t('common.delete')"
+              :aria-label="t('common.delete') + ' ' + (p.name || t('bill.friend'))"
               @click="removeParticipant(idx)"
             >
               <font-awesome-icon :icon="['fas', 'trash']" class="h-4 w-4" />
@@ -740,97 +766,59 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- Step: Assign (qty per person when item qty > 1) -->
       <div v-else-if="step === 'assign'" class="space-y-4">
-        <p class="text-sm text-slate-600 dark:text-slate-400">
-          {{ t('receiptScan.assignSubtitle') }}
-        </p>
-
-        <div class="flex flex-wrap gap-2">
-          <button
-            v-for="p in participants"
-            :key="p.id"
-            :aria-pressed="selectedAssignPerson === p.id"
-            type="button"
-            :class="[
-              'rounded-full px-3 py-1.5 text-sm font-medium transition',
-              selectedAssignPerson === p.id
-                ? 'bg-brand text-white'
-                : 'bg-slate-200 text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600',
-            ]"
-            @click="selectedAssignPerson = p.id"
+        <p class="text-sm text-[var(--muted)]">{{ t('easySplit.assignment') }}</p>
+        <article v-for="row in reviewItems" :key="row.id" class="order card space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+            <strong class="min-w-0 flex-1">{{ row.name }}</strong>
+            <strong class="tabular-nums">{{ formatIDR(row.qty * row.unit_price) }}</strong>
+          </div>
+          <div class="flex items-center justify-between gap-3 text-[13px] text-[var(--muted)]">
+            <span>{{ row.qty }} × {{ formatIDR(row.unit_price) }}</span>
+            <span class="font-semibold text-[var(--coffee)]">{{
+              remainingForItem(row.id)
+                ? t('easySplit.remaining', { count: remainingForItem(row.id) })
+                : '✓ ' + t('easySplit.assigned')
+            }}</span>
+          </div>
+          <select
+            :value="assignedTo(row)"
+            :aria-label="t('easySplit.itemFor', { name: row.name })"
+            class="min-h-12 w-full rounded-2xl border-[var(--line)] bg-[var(--subtle)]"
+            @change="assignOrder(row, ($event.target as HTMLSelectElement).value)"
           >
-            {{ p.isMe ? t('split.you') : p.name }}
-          </button>
-        </div>
-
-        <div v-if="selectedPerson" class="space-y-2">
-          <p class="text-sm font-medium text-slate-700 dark:text-slate-300">
-            {{
-              t('receiptScan.subtotalFor', {
-                name: selectedPerson.isMe ? t('split.you') : selectedPerson.name,
-                amount: formatIDR(subtotalForPerson(selectedPerson.id)),
-              })
-            }}
-          </p>
-          <div
-            v-for="row in reviewItems"
-            :key="row.id"
-            class="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800"
-          >
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0 flex-1">
-                <p class="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
-                  {{ row.name || t('receiptScan.itemName') }}
-                </p>
-                <p class="text-xs text-slate-500 dark:text-slate-400">
-                  {{ effectiveQty(row) }} × {{ formatIDR(row.unit_price) }} =
-                  {{ formatIDR(effectiveQty(row) * row.unit_price) }}
-                </p>
-                <span
-                  class="mt-1 inline-block rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-700 dark:text-slate-400"
-                >
-                  {{ t('receiptScan.remaining') }}: {{ remainingForItem(row.id) }}
-                </span>
-              </div>
-              <div v-if="!row.shared" class="flex shrink-0 items-center gap-1.5">
+            <option value="">{{ t('easySplit.unassigned') }}</option>
+            <option v-for="p in participants" :key="p.id" :value="p.id">{{ p.name }}</option>
+            <option value="shared">{{ t('bill.allShare') }}</option>
+            <option v-if="row.qty > 1" value="portions">{{ t('easySplit.byUnit') }}</option>
+          </select>
+          <div v-if="row.divided" class="reveal-section space-y-2">
+            <div v-for="(p, i) in participants" :key="p.id" class="flex items-center gap-2 text-sm">
+              <BillAvatar :index="i" :name="p.name" />
+              <strong class="min-w-0 flex-1">{{ p.name }}</strong>
+              <div class="order-stepper">
                 <button
                   type="button"
-                  class="inline-flex h-11 w-11 items-center justify-center rounded-md border border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed dark:border-slate-600 dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600"
-                  :disabled="allocationForPersonItem(row.id, selectedPerson.id) <= 0"
-                  :aria-label="t('mobile.reduce') + ' · ' + row.name"
-                  @click="decrementAllocation(row.id, selectedPerson.id)"
+                  :aria-label="t('mobile.reduce') + ' · ' + row.name + ' · ' + p.name"
+                  :disabled="!allocationForPersonItem(row.id, p.id)"
+                  @click="decrementAllocation(row.id, p.id)"
                 >
-                  <font-awesome-icon :icon="['fas', 'minus']" class="h-3 w-3" />
+                  −
                 </button>
-                <span
-                  class="min-w-[1.75rem] text-center text-sm font-semibold tabular-nums text-slate-800 dark:text-slate-200"
-                >
-                  {{ allocationForPersonItem(row.id, selectedPerson.id) }}
-                </span>
+                <span>{{ allocationForPersonItem(row.id, p.id) }}</span>
                 <button
                   type="button"
-                  class="inline-flex h-11 w-11 items-center justify-center rounded-md border border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed dark:border-slate-600 dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600"
-                  :disabled="remainingForItem(row.id) <= 0"
-                  :aria-label="t('mobile.add') + ' · ' + row.name"
-                  @click="incrementAllocation(row.id, selectedPerson.id)"
+                  :aria-label="t('mobile.add') + ' · ' + row.name + ' · ' + p.name"
+                  :disabled="!remainingForItem(row.id)"
+                  @click="incrementAllocation(row.id, p.id)"
                 >
-                  <font-awesome-icon :icon="['fas', 'plus']" class="h-3 w-3" />
+                  +
                 </button>
               </div>
             </div>
-            <button
-              type="button"
-              class="share-row"
-              :aria-pressed="!!row.shared"
-              @click="row.shared = !row.shared"
-            >
-              {{ row.shared ? '✓ ' : '' }}{{ t('bill.allShare') }}
-            </button>
           </div>
-        </div>
-
-        <p class="text-sm text-slate-600 dark:text-slate-400">
+        </article>
+        <p class="text-sm font-semibold" role="status">
           {{
             t('receiptScan.itemsAssigned', {
               assigned: totalUnitsAssigned,
@@ -838,35 +826,15 @@ onMounted(() => {
             })
           }}
         </p>
-        <p v-if="!allFullyAssigned" class="text-sm text-amber-700 dark:text-amber-400">
-          {{
-            t('receiptScan.unassignedWarning', { count: totalUnitsToAssign - totalUnitsAssigned })
-          }}
-        </p>
-
-        <div class="flex flex-wrap gap-2 justify-end">
-          <BaseButton variant="ghost" @click="goBack">
-            {{ t('receiptScan.back') }}
-          </BaseButton>
-          <BaseButton variant="primary" :disabled="!allFullyAssigned" @click="nextStep">
-            {{ t('receiptScan.continueToTax') }}
-          </BaseButton>
-        </div>
-      </div>
-
-      <!-- Step: Tax -->
-      <div v-else-if="step === 'tax'" class="space-y-4">
-        <div>
-          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">{{
-            t('receiptScan.placeName')
-          }}</label>
-          <input
-            v-model="placeName"
-            :aria-label="t('receiptScan.placeName')"
-            type="text"
-            :placeholder="t('receiptScan.placeNamePlaceholder')"
-            class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-          />
+        <div v-if="totalUnitsAssigned" class="space-y-2 rounded-2xl bg-[var(--paper)] p-4 text-sm">
+          <div
+            v-for="person in computedParticipants"
+            :key="person.name"
+            class="flex flex-wrap justify-between gap-2 [overflow-wrap:anywhere]"
+          >
+            <span>{{ person.name }}</span
+            ><strong class="tabular-nums">{{ formatIDR(person.subtotal ?? 0) }}</strong>
+          </div>
         </div>
         <BillFees
           v-model:tax="taxPercent"
@@ -884,27 +852,11 @@ onMounted(() => {
           {{ t('mobile.receiptTotal') }} · {{ formatIDR(detectedTotal) }}.
           {{ t('mobile.checkReceipt') }}
         </p>
-        <div v-if="activePockets.length > 1">
-          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">{{
-            t('receiptScan.selectPocket')
-          }}</label>
-          <select
-            v-model="pocketId"
-            :aria-label="t('pocket.selectPocket')"
-            class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-          >
-            <option v-for="p in activePockets" :key="p.id" :value="p.id">
-              {{ p.icon }} {{ p.name }}
-            </option>
-          </select>
-        </div>
-        <div class="flex flex-wrap gap-2 justify-end">
-          <BaseButton variant="ghost" @click="goBack">
-            {{ t('receiptScan.back') }}
-          </BaseButton>
-          <BaseButton variant="primary" :disabled="!validRates" @click="nextStep">
-            {{ t('split.generateSplit') }}
-          </BaseButton>
+        <div class="flex flex-wrap justify-end gap-2">
+          <BaseButton variant="ghost" @click="goBack">{{ t('nav.back') }}</BaseButton>
+          <BaseButton :disabled="!validRates || !allFullyAssigned" @click="nextStep">{{
+            t('bill.review')
+          }}</BaseButton>
         </div>
       </div>
 
@@ -916,7 +868,26 @@ onMounted(() => {
           :place="placeName"
           :total="finalTotal"
         />
-        <p class="text-sm text-[var(--muted)]">{{ t('bill.post') }}</p>
+        <BillPosting
+          v-model:place="placeName"
+          v-model:pocket-id="pocketId"
+          :pockets="activePockets"
+          :share="getMyPortion(computedParticipants)"
+        />
+        <div v-if="requiresCheck" class="rounded-2xl bg-[var(--subtle)] p-4 text-sm">
+          <p v-if="finalTotal !== detectedTotal">
+            {{ t('mobile.receiptTotal') }} · {{ formatIDR(detectedTotal) }}
+          </p>
+          <p v-else>{{ t('scanCheck.uncertain') }}</p>
+          <label class="mt-1 flex min-h-11 items-center gap-2">
+            <input
+              v-model="confirmed"
+              type="checkbox"
+              class="size-5 shrink-0 rounded-md border-[var(--muted)] text-[#79553c]"
+            />
+            {{ t('scanCheck.manual', { amount: formatIDR(finalTotal) }) }}
+          </label>
+        </div>
         <div class="flex flex-wrap gap-2 justify-end">
           <BaseButton variant="ghost" @click="goBack">
             {{ t('receiptScan.back') }}
@@ -925,9 +896,10 @@ onMounted(() => {
             variant="primary"
             class="font-semibold"
             :loading="splitStore.loading"
+            :disabled="!pocket || (requiresCheck && !confirmed)"
             @click="submitSplit"
           >
-            {{ t('receiptScan.createSplit') }}
+            {{ t('bill.save') }}
           </BaseButton>
         </div>
       </div>
@@ -956,39 +928,32 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.share-row {
-  min-height: 44px;
-  padding: 6px 14px;
-  border-radius: 22px;
-  font-weight: 600;
-  font-size: 13px;
-  background: var(--subtle);
-  margin-top: 10px;
+.order {
+  overflow-wrap: anywhere;
 }
-.share-row[aria-pressed='true'] {
-  color: var(--paper);
-  background: var(--ink);
+.order-stepper {
+  display: flex;
+  align-items: center;
+  border-radius: 16px;
+  background: var(--subtle);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.order-stepper button {
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 19px;
+  color: var(--coffee);
+}
+.order-stepper span {
+  min-width: 22px;
+  text-align: center;
+}
+.order-stepper button:disabled {
+  opacity: 0.4;
 }
 .camera-guide {
   text-align: center;
   padding: clamp(18px, 5vw, 32px);
-}
-.scan-progress {
-  background: transparent;
-  border: none;
-  gap: 6px;
-  padding: 0;
-}
-.scan-progress span {
-  flex: 1;
-  padding: 6px;
-  text-align: center;
-  font-weight: 650;
-  color: var(--muted);
-  background: var(--paper);
-}
-.scan-progress [aria-current] {
-  color: var(--paper);
-  background: var(--ink);
 }
 </style>

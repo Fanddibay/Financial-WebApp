@@ -12,7 +12,6 @@ import { useI18n } from 'vue-i18n'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { getSplitTotal as getFinalTotal, settlement } from '@/services/splitService'
 import { ChevronRight, Plus, Search, X } from '@lucide/vue'
-import SegmentControl from '@/components/ui/SegmentControl.vue'
 import SplitTicket from '@/components/split/SplitTicket.vue'
 import BillAvatar from '@/components/split/BillAvatar.vue'
 
@@ -33,7 +32,7 @@ const hasSplitsToExport = computed(() => sortedSplits.value.length > 0)
 const query = ref('')
 const filter = ref('all')
 const filters = computed(() =>
-  ['all', 'open', 'settled'].map((value) => ({
+  ['all', 'open', 'settled', 'untracked'].map((value) => ({
     value,
     label: t(value === 'all' ? 'mobile.all' : 'bill.' + value),
   })),
@@ -249,7 +248,19 @@ onUnmounted(() => {
           <X :size="18" />
         </button>
       </div>
-      <SegmentControl v-model="filter" :label="t('bill.tracking')" :options="filters" />
+      <div class="flex flex-wrap items-center justify-between gap-x-2">
+        <h2 class="font-semibold" aria-live="polite">
+          {{ t('easySplit.countBills', { count: visible.length }) }}
+        </h2>
+        <label class="flex items-center gap-2 text-sm text-[var(--muted)]">
+          {{ t('easySplit.filter') }}
+          <select v-model="filter" :aria-label="t('bill.tracking')" class="status-filter">
+            <option v-for="option in filters" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+        </label>
+      </div>
       <p v-if="!visible.length" class="p-6 text-center text-sm text-[var(--muted)]" role="status">
         {{ t('bill.none') }}
       </p>
@@ -342,11 +353,21 @@ onUnmounted(() => {
 .find input {
   border: 0;
   padding: 0;
+  min-width: 0;
   flex: 1;
   width: 0;
   background: transparent;
   color: var(--ink);
   min-height: 44px;
+}
+.status-filter {
+  min-height: 44px;
+  padding: 6px 32px 6px 12px;
+  border: 1px solid var(--line);
+  background-color: var(--paper);
+  color: var(--ink);
+  border-radius: 14px;
+  font-weight: 600;
 }
 .bill-row {
   display: block;

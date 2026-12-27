@@ -75,7 +75,16 @@ const pocket = computed(() => props.pocketOptions?.find((p) => p.value === data.
 const insufficient = computed(
   () => props.projected != null && props.projected < Math.min(0, props.balance ?? 0),
 )
-const after = computed(() => props.balance !== props.projected)
+const balanceLabel = computed(() => {
+  if (insufficient.value) return 'entry.lowBalance'
+  if (props.balance === props.projected) return 'entry.available'
+  const balance = props.balance ?? 0
+  const projected = props.projected ?? balance
+  if (income.value && reveal.value && balance < 0 && projected > balance) {
+    return projected < 0 ? 'entry.remainingDeficit' : 'entry.afterDeficit'
+  }
+  return 'entry.after'
+})
 const errors = computed(() => (attempted.value ? entryErrors(data.value) : {}))
 const icons = new Map([
   ['food', Utensils],
@@ -258,9 +267,7 @@ function openCategories() {
             @click="reveal = !reveal"
           >
             <span :class="{ deficit: insufficient }">
-              <small>{{
-                t(insufficient ? 'entry.lowBalance' : after ? 'entry.after' : 'entry.available')
-              }}</small>
+              <small>{{ t(balanceLabel) }}</small>
               {{ reveal ? formatIDR(projected) : '••••••' }}
             </span>
             <span class="sr-only">{{ t(reveal ? 'home.hideBalance' : 'home.showBalance') }}</span>

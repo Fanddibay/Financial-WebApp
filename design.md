@@ -18,9 +18,11 @@ Referensi [Worthful](https://worthful.app/) memandu hierarki nominal, kartu bert
 
 ### Pratinjau implementasi
 
+**Riwayat dan Laporan** · [Demo ponsel](docs/revamp/arus-kas/demo.mp4) · [Riwayat](docs/revamp/arus-kas/riwayat.png) · [Laporan](docs/revamp/arus-kas/laporan.png) · [Kategori](docs/revamp/arus-kas/kategori.png) · [Mode gelap](docs/revamp/arus-kas/gelap.png) · [Desktop](docs/revamp/arus-kas/desktop.png)
+
 **Aksesibilitas** · [Audit WCAG 2.2](docs/revamp/akses/README.md) · [Demo](docs/revamp/akses/demo.mp4) · [Profil tanpa tab](docs/revamp/akses/profil.png) · [Ketik transaksi](docs/revamp/akses/nominal.png) · [Pindai](docs/revamp/akses/pindai.png) · [Tinjauan per item](docs/revamp/akses/hasil.png)
 
-**Patungan** · [Demo](docs/revamp/patungan/demo.mp4) · [Bagi rata](docs/revamp/patungan/bagi-rata.png) · [Per item](docs/revamp/patungan/per-item.png) · [Pembayaran](docs/revamp/patungan/status.png) · [Pengingat](docs/revamp/patungan/pengingat.png) · [Riwayat](docs/revamp/patungan/riwayat.png) · [Perilaku dan pengujian](docs/revamp/patungan/README.md)
+**Patungan** · [Demo](docs/revamp/patungan/demo.mp4) · [Bagi rata](docs/revamp/patungan/bagi-rata.png) · [Cara membagi](docs/revamp/patungan/cara.png) · [Per item](docs/revamp/patungan/per-item.png) · [Pindai struk](docs/revamp/patungan/pesanan.png) · [Tinjauan](docs/revamp/patungan/tinjauan.png) · [Pembayaran](docs/revamp/patungan/status.png) · [Pengingat](docs/revamp/patungan/pengingat.png) · [Riwayat](docs/revamp/patungan/riwayat.png) · [Perilaku dan pengujian](docs/revamp/patungan/README.md)
 
 **Ponsel dan admin** · [Demo interaksi](docs/revamp/mobile/demo.mp4) · [Beranda](docs/revamp/mobile/beranda.png) · [Mode gelap](docs/revamp/mobile/gelap.png) · [Admin](docs/revamp/mobile/admin.png) · [Keputusan dan pengujian](docs/revamp/mobile/README.md)
 
@@ -34,7 +36,11 @@ Alur utama meliputi [pilihan transaksi](docs/revamp/ui/pilihan.png), [formulir](
 
 ### Keputusan interaksi
 
-- **Patungan** menggunakan tiket latte bergaris sobek dan ilustrasi struk agar nominal dan pintasan kamera mudah ditemukan. Pada nominal panjang, ilustrasi memberi ruang untuk angka. Indikator cara membagi berpindah dalam 280 ms. Sisa pembagian dan bagian pribadi diperbarui seketika di dekat tombol lanjut. Inisial membantu membedakan peserta, sementara teks dan centang menjelaskan status tanpa bergantung pada warna. Pengingat menampilkan satu bagian agar rincian teman lain tetap privat.
+- **Riwayat** mengelompokkan transaksi per hari. Garis putus-putus menghubungkan tanggal dengan selisih hari itu, termasuk transaksi yang belum digulir ke layar. Ketuk total pemasukan atau pengeluaran untuk menyaring daftar. Filter tambahan bisa ditinjau dulu, lalu diterapkan sekaligus.
+- **Laporan** memakai kartu latte untuk selisih dan grafik. Ketuk salah satu jenis transaksi untuk menyesuaikan skala agar pengeluaran kecil tetap terbaca. Maksimal tujuh kolom menjaga jarak antartanggal. Dari rincian kategori, tombol kembali memulihkan periode dan pilihan grafik. Animasi batang 320 ms mengikuti pengaturan kurangi gerakan.
+
+- **Patungan** langsung dibuka dalam mode bagi rata. Tiket latte menempatkan nominal di atas tombol **Ubah**. Ilustrasi teman memberi ruang untuk angka panjang. Garis progres bergerak selama 300 ms dan mengikuti preferensi kurangi gerakan. Tampilan berikutnya hanya meminta rincian per orang jika diperlukan. Pada struk, setiap pesanan menunjukkan pemiliknya. Pajak dan diskon dapat dibuka saat diperlukan. Tinjauan membedakan total dari teman dan pengeluaran pribadi. Pengingat hanya menampilkan bagian satu teman untuk menjaga privasi.
+- **Saldo minus patungan** ditampilkan di dekat kantong yang dipilih agar dampaknya terlihat sebelum disimpan. Nominal mengikuti pengaturan privasi saldo. Pesan muncul dalam 160 ms dan langsung terlihat saat gerakan dikurangi. Pemasukan ke kantong yang sama menampilkan sisa minus atau saldo setelah minus tertutup.
 - **Rentang waktu** di Beranda dan Laporan mengikuti tanggal lokal dan mencakup hari ini. Tombol periode hanya mengubah rincian arus kas. Transfer antarkantong dan setoran dari kantong ke target tidak dihitung sebagai pemasukan atau pengeluaran.
 - **Kontrol pilihan** memakai indikator yang bergeser 280 ms dan status pilihan untuk pembaca layar. Riwayat menaruh filter lanjutan di panel bawah. Tarik pegangan ke bawah lebih dari 80 px untuk menutup panel. Menggulir isi panel tetap aman.
 - **Kantong dan target** memakai motif garis yang sama dengan nominal transaksi. Pindah uang menampilkan sumber, tujuan dan sisa saldo setelah pemindahan. Papan angka menyimpan nilai sementara sampai pengguna memilih “Gunakan nominal”.

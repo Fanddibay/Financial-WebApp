@@ -4,6 +4,11 @@ import { useI18n } from 'vue-i18n'
 import { useRouter, useRoute } from 'vue-router'
 import {
   Camera,
+  ChevronRight,
+  ArrowLeft,
+  ReceiptText,
+  Equal,
+  ListOrdered,
   History,
   Images,
   X,
@@ -11,8 +16,6 @@ import {
   ArrowRight,
   Check,
   UsersRound,
-  Tag,
-  Wallet,
   UserRoundPlus,
   Trash2,
   Info,
@@ -21,7 +24,9 @@ import {
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import CurrencyInput from '@/components/ui/CurrencyInput.vue'
-import SegmentControl from '@/components/ui/SegmentControl.vue'
+import SplitBillChoiceSheet from './SplitBillChoiceSheet.vue'
+import SplitFriends from './SplitFriends.vue'
+import SplitProgress from './SplitProgress.vue'
 import { useTransactionStore } from '@/stores/transaction'
 import { useSplitStore } from '@/stores/split'
 import { usePocketStore } from '@/stores/pocket'
@@ -34,10 +39,12 @@ import {
   computeFinalTotal,
   computeParticipantAmounts,
   getSplitTotal,
+  getMyPortion,
   type BillDraft,
 } from '@/services/splitService'
 import type { Split, SplitMode, SplitItem, SplitParticipant } from '@/types/split'
 import { MAIN_POCKET_ID } from '@/services/pocketService'
+import BillPosting from './BillPosting.vue'
 import BillReview from './BillReview.vue'
 import SplitShare from './SplitShare.vue'
 import BillFees from './BillFees.vue'
@@ -58,14 +65,6 @@ const pockets = computed(() => getActivePockets(pocketStore.pockets, token.isLic
 const pocketId = ref(MAIN_POCKET_ID)
 const transactions = useTransactionStore()
 const pocket = computed(() => pockets.value.find((p) => p.id === pocketId.value))
-const available = computed(
-  () =>
-    Math.max(0, transactions.pocketBalances[pocketId.value] ?? 0) +
-    (prior.value?.pocket_id === pocketId.value ? prior.value.my_portion : 0),
-)
-const missing = computed(() =>
-  Math.max(0, (shares.value.find((p) => p.isMe)?.amount ?? 0) - Math.max(available.value, 0)),
-)
 const usage = computed(() => token.getSplitBillUsageInfo())
 const limitInfo = ref(false)
 
@@ -85,6 +84,14 @@ function member(name = '', isMe = false, amount = 0, items: SplitItem[] = []) {
 }
 type Person = ReturnType<typeof member>
 const people = ref<Person[]>([])
+const activeLine = ref<number>()
+function needsInput(item: ReturnType<typeof line>) {
+  return !item.name.trim() || !item.unit || !Number.isSafeInteger(item.qty) || item.qty < 1
+}
+function editLine(id: number) {
+  activeLine.value = id
+  nextTick(() => content.value?.querySelector<HTMLInputElement>('#line-' + id)?.focus())
+}
 const place = ref('')
 const total = ref(0)
 const tax = ref(0)
@@ -93,25 +100,22 @@ const equalFees = ref(false)
 const exempt = ref(false)
 const discount = ref(0)
 const mode = ref<SplitMode>('equal')
-const step = ref<'form' | 'fees' | 'review' | 'done'>('form')
+const choosing = ref(false)
+const step = ref<'form' | 'portions' | 'review' | 'done'>('form')
 const prior = ref<Split>()
 const saved = ref<Split>()
 const content = ref<HTMLElement>()
 const pending = ref<'close' | 'history' | 'upload' | 'camera'>()
 const initial = ref('')
-const title = computed(() =>
-  step.value === 'done'
-    ? t('bill.saved')
-    : step.value === 'fees'
-      ? t('split.taxServiceTitle')
-      : step.value === 'review'
-        ? t('bill.review')
-        : prior.value
-          ? t('bill.edit')
-          : t('split.entryTitle'),
-)
-const modes = computed(() =>
-  (['equal', 'custom', 'items'] as const).map((value) => ({ value, label: t('bill.' + value) })),
+const title = computed(() => {
+  if (step.value === 'done') return t('bill.saved')
+  if (step.value === 'review') return t('bill.review')
+  if (step.value === 'portions') return t(byItem.value ? 'easySplit.perItem' : 'bill.custom')
+  return t(prior.value ? 'bill.edit' : 'split.entryTitle')
+})
+const steps = computed(() => (mode.value === 'equal' ? 2 : 3))
+const canChoose = computed(
+  () => !prior.value || (prior.value.mode !== 'items' && !prior.value.items?.length),
 )
 const byItem = computed(() => mode.value === 'items')
 const custom = computed(() => mode.value === 'custom')
@@ -170,11 +174,13 @@ const shares = computed<SplitParticipant[]>(() => {
   if (custom.value) return names.value
   return computeParticipantAmounts(total.value, names.value, false, total.value, 0, 0)
 })
+const validNames = computed(
+  () => names.value.length >= 2 && !repeated.value && names.value.every((p) => p.name),
+)
+const ready = computed(() => validNames.value && (byItem.value || total.value > 0))
 const validInput = computed(
   () =>
-    names.value.length >= 2 &&
-    !repeated.value &&
-    names.value.every((p) => p.name) &&
+    ready.value &&
     subtotal.value > 0 &&
     Number.isSafeInteger(subtotal.value) &&
     (!byItem.value ||
@@ -192,14 +198,38 @@ const validFees = computed(
       Number.isSafeInteger(finalTotal.value) &&
       finalTotal.value > 0),
 )
+const personal = computed(() => getMyPortion(shares.value))
 const caption = computed(() => {
-  if (byItem.value) return t('split.subtotal')
-  if (custom.value && total.value)
-    return !left.value
-      ? t('bill.balanced')
-      : t(left.value > 0 ? 'bill.left' : 'bill.over', { amount: formatIDR(Math.abs(left.value)) })
-  return t('split.yourPortion')
+  if (step.value === 'form') {
+    if (repeated.value) return t('easySplit.needName')
+    if (!byItem.value && !total.value) return t('easySplit.enterTotal')
+    if (!validNames.value) return t('easySplit.enterName')
+    if (mode.value === 'equal') return t('split.yourPortion')
+    return t('easySplit.personCount', { count: people.value.length })
+  }
+  if (byItem.value) {
+    if (!validInput.value) return t('easySplit.complete')
+    return t(validFees.value ? 'split.finalTotal' : 'easySplit.note')
+  }
+  return !left.value
+    ? t('easySplit.customDone')
+    : t(left.value > 0 ? 'bill.left' : 'bill.over', { amount: formatIDR(Math.abs(left.value)) })
 })
+const action = computed(() => {
+  if (step.value === 'form' && mode.value !== 'equal')
+    return t(byItem.value ? 'easySplit.perItem' : 'bill.custom')
+  return t('bill.review')
+})
+function advance() {
+  if (step.value === 'form' && ready.value && mode.value !== 'equal') {
+    if (byItem.value && !items.value.length && people.value[0]) {
+      const first = line()
+      people.value[0].items.push(first)
+      activeLine.value = first.id
+    }
+    step.value = 'portions'
+  } else if (validInput.value && validFees.value) step.value = 'review'
+}
 function snapshot() {
   return JSON.stringify([
     people.value,
@@ -210,10 +240,12 @@ function snapshot() {
     exempt.value,
     equalFees.value,
     discount.value,
+    mode.value,
     pocketId.value,
   ])
 }
 function reset(existing?: Split) {
+  activeLine.value = undefined
   prior.value = existing
   step.value = 'form'
   mode.value = existing?.mode ?? (existing?.items?.length ? 'items' : 'equal')
@@ -240,6 +272,7 @@ watch(
   () => props.isOpen,
   (open) => {
     if (!open) {
+      choosing.value = false
       pending.value = undefined
       limitInfo.value = false
       return
@@ -258,8 +291,8 @@ watch(step, async () => {
   content.value?.focus({ preventScroll: true })
 })
 function setMode(value: SplitMode) {
-  if (value === 'items' && !items.value.length) people.value[0]?.items.push(line())
   mode.value = value
+  choosing.value = false
 }
 function add(name = '') {
   const empty = people.value.find((p) => !p.name.trim())
@@ -270,14 +303,16 @@ function add(name = '') {
     nextTick(() => content.value?.querySelector<HTMLInputElement>('#friend-' + person.id)?.focus())
 }
 function addItem(person: Person) {
+  const unfinished = person.items.find(needsInput)
+  if (unfinished) return editLine(unfinished.id)
   const item = line()
   person.items.push(item)
-  nextTick(() => content.value?.querySelector<HTMLInputElement>('#line-' + item.id)?.focus())
+  editLine(item.id)
 }
 function remove(person: Person) {
   if (person.isMe) return
-  if (byItem.value && person.items.some((i) => i.name.trim() || i.unit)) {
-    toast.warning(t('split.removeParticipantWarn'))
+  if (person.items.some((i) => i.name.trim() || i.unit)) {
+    toast.warning(t('easySplit.removeOrder'))
     return
   }
   people.value = people.value.filter((p) => p.id !== person.id)
@@ -295,7 +330,7 @@ function leave(action: NonNullable<typeof pending.value>, confirm = false) {
     router.push({ path: '/receipt-scan', query: { mode: action } })
 }
 function back() {
-  if (step.value === 'review' && byItem.value) step.value = 'fees'
+  if (step.value === 'review' && mode.value !== 'equal') step.value = 'portions'
   else step.value = 'form'
 }
 function track() {
@@ -310,8 +345,7 @@ async function submit() {
     !validInput.value ||
     !validFees.value ||
     store.loading ||
-    !pocket.value ||
-    missing.value
+    !pocket.value
   )
     return
   if (!prior.value && !token.canUseSplitBill()) {
@@ -329,7 +363,7 @@ async function submit() {
     service_percent: byItem.value ? service.value : 0,
     split_tax_service_equally: equalFees.value,
     exclude_service_for_me: byItem.value && exempt.value,
-    discount: discount.value,
+    discount: byItem.value ? discount.value : 0,
   }
   try {
     saved.value = await store.saveBill(draft, prior.value)
@@ -339,13 +373,11 @@ async function submit() {
     const message = err instanceof Error ? err.message : ''
     toast.error(
       t(
-        message === 'INSUFFICIENT_POCKET_BALANCE'
-          ? 'pocket.insufficientBalanceTitle'
-          : message === 'STALE_SPLIT'
-            ? 'bill.stale'
-            : message === 'SPLIT_PAID'
-              ? 'bill.locked'
-              : 'transaction.saveFailed',
+        message === 'STALE_SPLIT'
+          ? 'bill.stale'
+          : message === 'SPLIT_PAID'
+            ? 'bill.locked'
+            : 'transaction.saveFailed',
       ),
     )
   }
@@ -354,24 +386,27 @@ async function submit() {
 
 <template>
   <BottomSheet :is-open="isOpen" :title="title" max-height="90" @close="leave('close')">
+    <template #headerBottom v-if="step !== 'done'">
+      <SplitProgress :now="step === 'form' ? 1 : step === 'portions' ? 2 : steps" :total="steps" />
+    </template>
     <template #header-actions>
       <button
-        v-if="!token.isLicenseActive && !prior && step === 'form'"
+        v-if="!token.isLicenseActive && !prior && step === 'review'"
         type="button"
         class="limit"
-        :aria-label="usage.used+'/'+usage.limit+' · '+t('split.basicLimitTitle')"
+        :aria-label="t('easySplit.quota') + ' · ' + t('split.basicLimitStatus', usage)"
         @click="limitInfo = true"
       >
-        <Info :size="15" />{{ usage.used }}/{{ usage.limit }}
+        <Info :size="15" />{{ t('easySplit.quota') }}
       </button>
       <button
         v-if="route.name !== 'split-history' && !prior && step === 'form'"
         type="button"
-        class="round"
+        class="text-action history"
         :aria-label="t('splitHistory.title')"
         @click="leave('history')"
       >
-        <History :size="20" />
+        <History :size="17" />{{ t('nav.transactions') }}
       </button>
     </template>
     <div
@@ -384,9 +419,11 @@ async function submit() {
     >
       <template v-if="step === 'form'">
         <SplitTicket :wide="subtotal >= 10000000">
+          <template #art><SplitFriends /></template>
           <template v-if="byItem">
-            {{ t('split.subtotal') }}
-            <p class="money-figure">{{ formatIDR(subtotal) }}</p>
+            {{ t('easySplit.autoTotal') }}
+            <p v-if="subtotal" class="money-figure">{{ formatIDR(subtotal) }}</p>
+            <span v-else class="mt-1 text-sm font-normal">{{ t('easySplit.items') }}</span>
           </template>
           <CurrencyInput
             v-else
@@ -395,37 +432,27 @@ async function submit() {
             class="big-money"
             :class="{ compact: total >= 1000000 }"
           />
-          <template v-if="!prior" #foot>
-            <button type="button" class="scan" @click="leave('camera')">
-              <Camera :size="18" />{{ t('bill.receipt') }}
+          <template #foot>
+            <button
+              type="button"
+              v-if="canChoose"
+              class="choose-method"
+              aria-haspopup="dialog"
+              @click="choosing = true"
+            >
+              <span class="sr-only">{{ t('bill.mode') }} </span>
+              <component :is="byItem ? ReceiptText : custom ? ListOrdered : Equal" :size="19" />
+              <span class="flex-1 text-left">{{ t('bill.' + mode) }}</span>
+              <span class="inline-flex items-center gap-1 text-[13px]"
+                >{{ t('easySplit.method') }}<ChevronRight :size="16"
+              /></span>
             </button>
-            <span class="h-4 w-px bg-[#79553c]/30" aria-hidden="true" />
-            <button type="button" class="scan" @click="leave('upload')">
-              <Images :size="18" />{{ t('bill.gallery') }}
-            </button>
+            <span v-else class="py-2">{{ t('bill.items') }}</span>
           </template>
         </SplitTicket>
-
-        <SegmentControl
-          v-if="!prior || (prior.mode !== 'items' && !prior.items?.length)"
-          :model-value="mode"
-          :label="t('bill.mode')"
-          :options="prior ? modes.slice(0, 2) : modes"
-          @update:model-value="setMode"
-        />
-        <label class="place"
-          ><Tag :size="18" /><input
-            v-model="place"
-            type="text"
-            maxlength="100"
-            :aria-label="t('bill.optional')"
-            :placeholder="t('bill.optional')"
-        /></label>
         <section>
-          <div class="flex items-center justify-between gap-2">
-            <h3 class="flex items-center gap-2 font-bold">
-              {{ t('mobile.participants') }}<span class="count">{{ people.length }}</span>
-            </h3>
+          <div class="flex flex-wrap items-center justify-between gap-x-2">
+            <h3 class="font-bold">{{ t('easySplit.people') }}</h3>
             <button type="button" class="text-action" @click="add()">
               <UserRoundPlus :size="17" />{{ t('bill.add') }}
             </button>
@@ -435,43 +462,86 @@ async function submit() {
               <Plus :size="15" /><span class="truncate">{{ name }}</span>
             </button>
           </div>
-          <p v-if="repeated" role="alert" class="py-2 text-sm text-red-700 dark:text-red-300">
+          <div v-for="(person, i) in people" :key="person.id" class="profile reveal-section">
+            <BillAvatar :index="i" :name="person.isMe ? t('split.you') : person.name" />
+            <strong v-if="person.isMe" class="flex-1">{{ t('split.you') }}</strong>
+            <input
+              v-else
+              :id="'friend-' + person.id"
+              v-model="person.name"
+              :aria-label="t('split.participantName') + ' ' + (i + 1)"
+              type="text"
+              maxlength="60"
+              autocomplete="off"
+              enterkeyhint="done"
+              :placeholder="t('bill.friend')"
+              :aria-invalid="repeated || undefined"
+              @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
+            />
+            <span
+              v-if="mode === 'equal' && total"
+              class="share"
+              :class="{ large: total >= 100000000 }"
+              >{{ formatIDR(shares[i]?.amount ?? 0) }}</span
+            >
+            <button
+              v-if="!person.isMe"
+              type="button"
+              class="round"
+              :aria-label="t('common.delete') + ' ' + (person.name || t('split.participantName'))"
+              @click="remove(person)"
+            >
+              <X :size="17" />
+            </button>
+          </div>
+          <p v-if="repeated" role="alert" class="pt-2 text-sm text-red-700 dark:text-red-300">
             {{ t('mobile.uniqueNames') }}
           </p>
-          <p v-if="people.length < 2" role="status" class="text-sm text-[var(--muted)]">
+          <p v-else-if="people.length < 2" role="status" class="text-sm text-[var(--muted)]">
             {{ t('mobile.secondPerson') }}
           </p>
-          <article
-            v-for="(person, i) in people"
-            :key="person.id"
-            class="split-person reveal-section"
+          <p
+            v-else-if="mode === 'equal' && total % people.length"
+            class="mt-2 text-[13px] text-[var(--muted)]"
           >
+            {{ t('easySplit.equalHint') }}
+          </p>
+        </section>
+        <div v-if="!prior" class="receipt-shortcuts">
+          <span class="text-[var(--muted)]">{{ t('easySplit.receipt') }}</span>
+          <button
+            type="button"
+            class="scan"
+            :aria-label="t('easySplit.photo') + ' · ' + t('bill.receipt')"
+            @click="leave('camera')"
+          >
+            <Camera :size="18" />{{ t('easySplit.photo') }}
+          </button>
+          <button type="button" class="scan" @click="leave('upload')">
+            <Images :size="18" />{{ t('bill.gallery') }}
+          </button>
+        </div>
+        <p v-if="!prior && !usage.canUse" class="text-sm text-[var(--coffee)]" role="status">
+          {{ t('split.basicLimitWait', { days: usage.daysRemaining }) }}
+        </p>
+      </template>
+      <template v-else-if="step === 'portions'">
+        <div v-if="custom" class="rounded-2xl bg-[var(--subtle)] p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold">
+            {{ t('split.totalBill')
+            }}<strong class="text-lg tabular-nums">{{ formatIDR(total) }}</strong>
+          </div>
+          <p class="mt-1 text-sm text-[var(--muted)]">{{ t('easySplit.enterCustom') }}</p>
+        </div>
+        <p v-else class="text-sm text-[var(--muted)]">{{ t('easySplit.addItems') }}</p>
+        <section>
+          <article v-for="(person, i) in people" :key="person.id" class="split-person">
             <div class="profile">
               <BillAvatar :index="i" :name="person.isMe ? t('split.you') : person.name" />
-              <strong v-if="person.isMe" class="flex-1">{{ t('split.you') }}</strong>
-              <input
-                v-else
-                :id="'friend-' + person.id"
-                v-model="person.name"
-                :aria-label="t('split.participantName') + ' ' + (i + 1)"
-                type="text"
-                maxlength="60"
-                autocomplete="off"
-                enterkeyhint="done"
-                :placeholder="t('bill.friend')"
-              />
-              <span v-if="!custom" class="share">{{
-                formatIDR(byItem ? (shares[i]?.subtotal ?? 0) : (shares[i]?.amount ?? 0))
-              }}</span>
-              <button
-                v-if="!person.isMe"
-                type="button"
-                class="round"
-                :aria-label="t('common.delete') + ' ' + (person.name || t('split.participantName'))"
-                @click="remove(person)"
-              >
-                <X :size="17" />
-              </button>
+              <strong class="min-w-0 flex-1">{{
+                person.isMe ? t('split.you') : person.name
+              }}</strong>
+              <span v-if="byItem" class="share">{{ formatIDR(shares[i]?.subtotal ?? 0) }}</span>
             </div>
             <div v-if="custom" class="custom-amount">
               <CurrencyInput
@@ -480,6 +550,7 @@ async function submit() {
               />
               <button
                 v-if="left > 0"
+                :aria-label="t('bill.fill') + ' · ' + person.name"
                 class="text-action"
                 type="button"
                 @click="person.amount += left"
@@ -488,101 +559,114 @@ async function submit() {
               </button>
             </div>
             <template v-if="byItem">
-              <div v-for="item in person.items" :key="item.id" class="line reveal-section">
-                <div class="flex items-center gap-2">
-                  <input
-                    :id="'line-' + item.id"
-                    v-model="item.name"
-                    type="text"
-                    maxlength="100"
-                    class="line-name"
-                    :placeholder="t('split.itemNamePlaceholder')"
-                    :aria-label="t('receiptScan.itemName')"
-                  />
-                  <button
-                    type="button"
-                    class="round"
-                    :aria-label="
-                      t('common.delete') + ' ' + (item.name || t('receiptScan.itemName'))
-                    "
-                    @click="person.items = person.items.filter((row) => row.id !== item.id)"
-                  >
-                    <Trash2 :size="17" />
-                  </button>
-                </div>
-                <CurrencyInput v-model="item.unit" :label="t('mobile.unitPrice')" />
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="qty-step">
-                    <button
-                      type="button"
-                      :aria-label="t('mobile.reduce')"
-                      :disabled="item.qty <= 1"
-                      @click="item.qty--"
-                    >
-                      −
-                    </button>
+              <template v-for="item in person.items" :key="item.id">
+                <button
+                  v-if="activeLine !== item.id && !needsInput(item)"
+                  class="order-summary"
+                  type="button"
+                  @click="editLine(item.id)"
+                >
+                  <span class="min-w-0 flex-1 text-left">
+                    <strong>{{ item.qty }}× {{ item.name }}</strong>
+                    <span v-if="item.shared" class="block text-xs text-[var(--coffee)]">{{
+                      t('bill.shared')
+                    }}</span>
+                  </span>
+                  <span class="max-w-[44%] tabular-nums">{{
+                    formatIDR(item.unit * item.qty)
+                  }}</span>
+                  <Pencil :size="15" class="shrink-0 text-[var(--coffee)]" />
+                  <span class="sr-only">{{ t('easySplit.editItem', { name: item.name }) }}</span>
+                </button>
+                <div v-else class="line reveal-section">
+                  <div class="flex items-center gap-2">
                     <input
-                      v-model.number="item.qty"
-                      type="number"
-                      inputmode="numeric"
-                      min="1"
-                      step="1"
-                      :aria-label="t('mobile.qty')"
+                      :id="'line-' + item.id"
+                      v-model="item.name"
+                      type="text"
+                      maxlength="100"
+                      class="line-name"
+                      :placeholder="t('split.itemNamePlaceholder')"
+                      :aria-label="t('receiptScan.itemName')"
                     />
                     <button
                       type="button"
-                      :aria-label="t('mobile.add')"
-                      @click="item.qty = Number(item.qty) + 1"
+                      class="round"
+                      :aria-label="
+                        t('common.delete') + ' ' + (item.name || t('receiptScan.itemName'))
+                      "
+                      @click="person.items = person.items.filter((row) => row.id !== item.id)"
                     >
-                      +
+                      <Trash2 :size="17" />
                     </button>
                   </div>
-                  <strong class="text-sm">{{ formatIDR(item.qty * item.unit) }}</strong>
+                  <CurrencyInput v-model="item.unit" :label="t('mobile.unitPrice')" />
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="qty-step">
+                      <button
+                        type="button"
+                        :aria-label="t('mobile.reduce')"
+                        :disabled="item.qty <= 1"
+                        @click="item.qty--"
+                      >
+                        −
+                      </button>
+                      <input
+                        v-model.number="item.qty"
+                        type="number"
+                        inputmode="numeric"
+                        min="1"
+                        step="1"
+                        :aria-label="t('mobile.qty')"
+                      />
+                      <button
+                        type="button"
+                        :aria-label="t('mobile.add')"
+                        @click="item.qty = Number(item.qty) + 1"
+                      >
+                        +
+                      </button>
+                    </div>
+                    <strong class="text-sm">{{ formatIDR(item.qty * item.unit) }}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    class="shared"
+                    :aria-pressed="item.shared"
+                    @click="item.shared = !item.shared"
+                  >
+                    <UsersRound :size="17" />{{ t('bill.allShare')
+                    }}<Check v-if="item.shared" :size="17" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  class="shared"
-                  :aria-pressed="item.shared"
-                  @click="item.shared = !item.shared"
-                >
-                  <UsersRound :size="17" />{{ t('bill.allShare')
-                  }}<Check v-if="item.shared" :size="17" />
-                </button>
-              </div>
+              </template>
               <button type="button" class="text-action w-full" @click="addItem(person)">
                 <Plus :size="16" />{{ t('split.addItem') }}
               </button>
             </template>
           </article>
-          <button
-            v-if="byItem || people.length > 3"
-            type="button"
-            class="text-action mt-3 w-full rounded-full bg-[var(--subtle)]"
-            @click="add()"
-          >
-            <UserRoundPlus :size="18" />{{ t('bill.add') }}
-          </button>
         </section>
         <p
           v-if="
-            !Number.isSafeInteger(subtotal) ||
-            items.some((i) => byItem && (!Number.isSafeInteger(i.qty) || (i.qty ?? 0) < 1))
+            byItem &&
+            (!Number.isSafeInteger(subtotal) ||
+              items.some((i) => !Number.isSafeInteger(i.qty) || (i.qty ?? 0) < 1))
           "
           class="text-sm text-red-700 dark:text-red-300"
           role="alert"
         >
           {{ t('bill.invalid') }}
         </p>
+        <BillFees
+          v-if="byItem"
+          v-model:tax="tax"
+          v-model:service="service"
+          v-model:equal="equalFees"
+          v-model:exempt="exempt"
+          v-model:discount="discount"
+          :subtotal="subtotal"
+        />
       </template>
-      <BillFees
-        v-else-if="step === 'fees'"
-        v-model:tax="tax"
-        v-model:service="service"
-        v-model:equal="equalFees"
-        v-model:exempt="exempt"
-        v-model:discount="discount"
-        :subtotal="subtotal"
-      />
       <template v-else-if="step === 'review'">
         <BillReview
           :people="shares"
@@ -590,21 +674,13 @@ async function submit() {
           :total="finalTotal"
           :items="byItem ? items : undefined"
         />
-        <label class="wallet">
-          <Wallet :size="19" /><span>{{ t('pocket.selectPocket') }}</span>
-          <select v-model="pocketId" :aria-label="t('pocket.selectPocket')">
-            <option v-for="p in pockets" :key="p.id" :value="p.id">
-              {{ p.icon }} {{ p.name }}
-            </option>
-          </select>
-        </label>
-        <p v-if="!pocket" role="alert" class="text-sm text-[var(--coffee)]">
-          {{ t('bill.unavailable') }}
-        </p>
-        <p v-else-if="missing" role="alert" class="text-sm text-red-700 dark:text-red-300">
-          {{ t('bill.short', { amount: formatIDR(missing) }) }}
-        </p>
-        <p v-else class="text-sm text-[var(--muted)]">{{ t('bill.post') }}</p>
+        <BillPosting
+          v-model:place="place"
+          v-model:pocket-id="pocketId"
+          :pockets="pockets"
+          :share="personal"
+          :previous="prior"
+        />
       </template>
       <template v-else-if="saved">
         <BillReview
@@ -613,6 +689,7 @@ async function submit() {
           :total="getSplitTotal(saved)"
           :items="saved.items"
         />
+        <h3 class="text-sm font-bold">{{ t('easySplit.startShare') }}</h3>
         <SplitShare :split="saved" />
         <button type="button" class="text-action w-full" @click="reset(saved)">
           <Pencil :size="16" />{{ t('bill.edit') }}
@@ -620,19 +697,41 @@ async function submit() {
       </template>
     </div>
     <template #footer>
-      <div v-if="step === 'form'" class="bill-next">
+      <div v-if="step === 'form' || step === 'portions'" class="bill-next">
+        <button
+          v-if="step === 'portions'"
+          type="button"
+          :aria-label="t('nav.back')"
+          class="round"
+          @click="back"
+        >
+          <ArrowLeft :size="18" />
+        </button>
         <div class="min-w-0 text-[13px] font-semibold [overflow-wrap:anywhere]" role="status">
           <span
-            :class="custom && left < 0 ? 'text-red-700 dark:text-red-300' : 'text-[var(--muted)]'"
+            :class="
+              step === 'portions' && custom && left < 0
+                ? 'text-red-700 dark:text-red-300'
+                : 'text-[var(--muted)]'
+            "
             >{{ caption }}</span
           >
-          <p v-if="!custom || !total" class="text-base font-bold tabular-nums">
-            {{ formatIDR(byItem ? subtotal : (shares.find((p) => p.isMe)?.amount ?? 0)) }}
+          <p
+            v-if="
+              (step === 'form' && ready && mode === 'equal') ||
+              (step === 'portions' && byItem && validFees)
+            "
+            class="text-base font-bold tabular-nums"
+          >
+            {{ formatIDR(byItem ? finalTotal : personal) }}
           </p>
         </div>
-        <BaseButton :disabled="!validInput" @click="step = byItem ? 'fees' : 'review'"
-          >{{ t('common.continue') }}<ArrowRight class="ml-2" :size="18"
-        /></BaseButton>
+        <BaseButton
+          :disabled="step === 'form' ? !ready : !validInput || !validFees"
+          @click="advance"
+        >
+          {{ action }}<ArrowRight class="ml-1 shrink-0" :size="17" />
+        </BaseButton>
       </div>
       <div v-else-if="step === 'done'" class="bill-next">
         <BaseButton variant="ghost" @click="leave('close')">{{ t('split.done') }}</BaseButton>
@@ -642,19 +741,22 @@ async function submit() {
         <BaseButton variant="ghost" :disabled="store.loading" @click="back">{{
           t('nav.back')
         }}</BaseButton>
-        <BaseButton v-if="step === 'fees'" :disabled="!validFees" @click="step = 'review'">{{
-          t('bill.review')
-        }}</BaseButton>
         <BaseButton
-          v-else
           :loading="store.loading"
-          :disabled="!pocket || !validFees || missing > 0"
+          :disabled="!pocket || !validFees || !validInput"
           @click="submit"
           >{{ t('bill.save') }}</BaseButton
         >
       </div>
     </template>
   </BottomSheet>
+  <SplitBillChoiceSheet
+    :is-open="choosing"
+    :mode="mode"
+    :allow-items="!prior"
+    @choose="setMode"
+    @close="choosing = false"
+  />
   <BottomSheet
     :is-open="!!pending"
     :title="t('bill.abandon')"
@@ -724,13 +826,40 @@ async function submit() {
   padding: 0 10px;
   background: var(--subtle);
 }
-.scan {
-  color: #412b1d;
-  flex: 1;
-  gap: 8px;
+.receipt-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 4px 8px 4px 14px;
+  background: var(--subtle);
+  border-radius: 18px;
+  font-size: 13px;
+  font-weight: 600;
 }
-.scan:hover {
-  background: #ffffff42;
+.receipt-shortcuts > span {
+  margin-right: auto;
+}
+.scan,
+.history {
+  padding-inline: 9px;
+}
+.scan:hover,
+.history:hover {
+  background: var(--paper);
+}
+.choose-method {
+  width: 100%;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  min-height: 44px;
+  font-size: 14px;
+  border-radius: 12px;
+  padding-inline: 2px;
+}
+.choose-method:focus-visible,
+.choose-method:hover {
+  background: #fff4;
 }
 .big-money :deep(.field) {
   padding: 0;
@@ -762,7 +891,6 @@ async function submit() {
   font-size: clamp(16px, 5.5cqw, 24px) !important;
 }
 .split-body :deep(.field:has(input:focus-visible)),
-.place:focus-within,
 .qty-step:focus-within {
   outline: 2px solid var(--coffee);
   outline-offset: 1px;
@@ -771,46 +899,12 @@ async function submit() {
   outline-color: #624936;
 }
 .split-body :deep(.field input:focus-visible),
-.place input:focus-visible,
 .qty-step input:focus-visible {
   outline: 0 !important;
   box-shadow: none;
 }
 .split-body :deep(.big-money .field) {
   border-radius: 12px;
-}
-.place,
-.wallet {
-  background: var(--subtle);
-  padding: 3px 14px;
-  border-radius: 16px;
-  color: var(--muted);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.place input,
-.profile input,
-.wallet select {
-  width: 0;
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  background: transparent;
-  font-size: 16px;
-  color: var(--ink);
-  min-height: 44px;
-}
-.wallet {
-  flex-wrap: wrap;
-  font-size: 14px;
-  font-weight: 600;
-  gap: 6px;
-}
-.wallet select {
-  min-width: 110px;
-  max-width: 100%;
-  text-align: right;
 }
 .profile {
   display: flex;
@@ -820,22 +914,30 @@ async function submit() {
   min-height: 44px;
 }
 .profile input {
-  border-bottom: 1px dashed var(--line);
+  width: 0;
+  flex: 1;
+  font-size: 16px;
+  min-height: 44px;
+  color: var(--ink);
+  border: 0;
+  min-width: 0;
+  padding: 0 10px;
+  background: var(--subtle);
+  border-radius: 12px;
+}
+.profile + .profile {
+  margin-top: 10px;
 }
 .profile .round {
   background: transparent;
   margin-right: -8px;
 }
-.count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 23px;
-  padding: 0 5px;
-  height: 23px;
-  color: var(--coffee);
-  border-radius: 12px;
-  font-size: 13px;
-  background: var(--subtle);
+.profile .large {
+  font-size: 12px;
+  letter-spacing: -0.025em;
+}
+.profile:has(input:focus) .share {
+  display: none;
 }
 .recent {
   display: flex;
@@ -852,6 +954,7 @@ async function submit() {
 }
 .share {
   max-width: 45%;
+  overflow-wrap: anywhere;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
@@ -880,6 +983,18 @@ async function submit() {
 }
 .custom-amount :deep(.field) {
   margin: 0;
+}
+.order-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  background: var(--subtle);
+  border-radius: 16px;
+  font-size: 14px;
+  margin-top: 8px;
 }
 .line {
   background: var(--subtle);
@@ -948,7 +1063,10 @@ async function submit() {
 }
 .bill-next button {
   min-height: 48px;
-  padding-inline: 14px;
+  padding-inline: 12px;
+}
+.bill-next .round {
+  padding: 0;
 }
 .bill-next button:last-child {
   flex: 1 0 45%;
@@ -961,6 +1079,9 @@ async function submit() {
   .profile .bill-avatar {
     width: 30px;
     height: 30px;
+  }
+  .scan {
+    padding-inline: 6px;
   }
   .profile .share {
     font-size: 13px;

@@ -24,17 +24,14 @@ import { computed, nextTick, ref, watch, onUnmounted } from 'vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import SegmentControl from '@/components/ui/SegmentControl.vue'
+import ReceiptCheck from './ReceiptCheck.vue'
 import ReceiptGuide from './ReceiptGuide.vue'
 import TransactionForm from '@/components/transactions/TransactionForm.vue'
 import type { TransactionFormData } from '@/types/transaction'
 import { MAIN_POCKET_ID } from '@/services/pocketService'
-import {
-  parseReceiptText,
-  parseReceiptTextDetailed,
-  type ReceiptParseResult,
-} from '@/utils/receiptParser'
-import { validateImageForReceipt } from '@/utils/imageValidation'
-import { quickPreprocessImageForOCR } from '@/utils/imagePreprocessing'
+import { receiptTransactions, type ReceiptParseResult } from '@/utils/receiptParser'
+import { checkImageSize } from '@/utils/imageValidation'
+import { lineAmount } from '@/utils/receiptAmounts'
 import { formatIDR } from '@/utils/currency'
 import { usePaymentModalStore } from '@/stores/paymentModal'
 import { useTokenStore } from '@/stores/token'
@@ -66,6 +63,8 @@ const tokenStore = useTokenStore()
 
 const processing = ref(false)
 const processingProgress = ref(0)
+const checkingTotal = ref(false)
+const confirmed = ref(false)
 const previewImage = ref<string | null>(null)
 const error = ref<string | null>(null)
 const errorType = ref<string | null>(null)
@@ -145,6 +144,11 @@ async function checkEngineCached(): Promise<boolean> {
   }
 }
 
+function clearPreviewImage() {
+  if (previewImage.value) URL.revokeObjectURL(previewImage.value)
+  previewImage.value = null
+}
+
 async function processImage(file: File) {
   // Check license/usage limit
   if (!tokenStore.canUseReceiptScan()) {
@@ -161,7 +165,7 @@ async function processImage(file: File) {
   processingProgress.value = 0
   error.value = null
   errorType.value = null
-  previewImage.value = null
+  clearPreviewImage()
   detailedResult.value = null
   showPreview.value = false
   showFullscreenImage.value = false
@@ -177,47 +181,18 @@ async function processImage(file: File) {
       return
     }
 
-    // Process non-HEIC files normally
-    const imageFile = file
-
-    // Create preview first
-    const imageSrc = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = (e) => {
-        resolve(e.target?.result as string)
-      }
-      reader.onerror = reject
-      reader.readAsDataURL(imageFile)
-    })
-
-    if (run !== scanId) return
-    previewImage.value = imageSrc
-    processingProgress.value = 15
-
-    // Validate image before OCR (more lenient - just check size)
+    // A blob URL avoids a second base64 copy of a full-resolution camera image.
+    previewImage.value = URL.createObjectURL(file)
     processingProgress.value = 20
-    const preValidation = await validateImageForReceipt(imageSrc)
-
+    const { isTooSmall } = await checkImageSize(previewImage.value)
     if (run !== scanId) return
-    // Only block if image is too small, allow blur/low-light to proceed
-    if (preValidation.errorType === 'too-small') {
+    if (isTooSmall) {
       error.value = t('scanner.imageTooSmall')
-      errorType.value = preValidation.errorType
-      processing.value = false
+      errorType.value = 'too-small'
+      clearPreviewImage()
       return
     }
 
-    // Preprocess image for better OCR accuracy
-    processingProgress.value = 25
-    let processedFile: File
-    try {
-      processedFile = await quickPreprocessImageForOCR(imageFile)
-    } catch (preprocessError) {
-      console.warn('Image preprocessing failed, using original:', preprocessError)
-      processedFile = imageFile // Fallback to original if preprocessing fails
-    }
-
-    if (run !== scanId) return
     // Load Tesseract if not already loaded
     processingProgress.value = 30
 
@@ -240,6 +215,7 @@ async function processImage(file: File) {
     processingProgress.value = 35
     const logger = (m: { status: string; progress: number }) => {
       if (run !== scanId) return
+      if (m.status === 'checking total') checkingTotal.value = true
       if (m.status === 'recognizing text') isEngineDownloading.value = false
       const fraction = Math.min(1, Math.max(0, m.progress || 0))
       const progress =
@@ -251,20 +227,18 @@ async function processImage(file: File) {
       processingProgress.value = Math.max(processingProgress.value, Math.round(progress))
     }
 
-    const { text, confidence } = await recognizeReceipt(processedFile, logger)
+    const {
+      text,
+      confidence,
+      parseResult: detailed,
+    } = await recognizeReceipt(file, logger, () => run !== scanId)
     if (run !== scanId) return
     isEngineDownloading.value = false
     processingProgress.value = 95
 
-    // More lenient validation - only fail if absolutely no useful text
-    const postValidation = await validateImageForReceipt(imageSrc, text)
-
-    if (run !== scanId) return
-    // Only fail if no numbers found at all (very strict)
-    if (!postValidation.isValid && text.trim().length < 10) {
+    if (!detailed.detectedAmount && text.trim().length < 10) {
       error.value = t('scanner.cannotReadText')
-      errorType.value = postValidation.errorType || 'no-text'
-      processing.value = false
+      errorType.value = 'no-text'
       return
     }
 
@@ -277,21 +251,27 @@ async function processImage(file: File) {
     }
 
     processingProgress.value = 100
+    checkingTotal.value = false
 
     // Parse the extracted text with detailed result
-    const detailed = parseReceiptTextDetailed(text)
     detailedResult.value = detailed
 
-    const parsed = parseReceiptText(text)
-    hasMultipleTransactions.value = Array.isArray(parsed)
+    const parsed = receiptTransactions(detailed)
+    // Keep the full bill in view for large baskets and vouchers. Individual
+    // transactions remain available when every rupiah has been accounted for.
+    hasMultipleTransactions.value =
+      Array.isArray(parsed) &&
+      detailed.confidenceLevel === 'high' &&
+      !detailed.discount &&
+      parsed.length <= 3
     if (Array.isArray(parsed)) {
       multipleFormData.value = parsed.map(receiptEntry)
       formData.value = receiptEntry({
         type: 'expense',
-        description: detailed.merchant || t('access.photo'),
+        description: detailed.merchant || t('scanCheck.shopping'),
         amount: detailed.detectedAmount || 0,
         date: parsed[0]?.date,
-        category: parsed[0]?.category,
+        category: hasMultipleTransactions.value ? parsed[0]?.category : 'Belanja',
       })
     } else {
       multipleFormData.value = []
@@ -313,6 +293,7 @@ async function processImage(file: File) {
     errorType.value = 'unknown'
   } finally {
     if (run === scanId) {
+      checkingTotal.value = false
       isEngineDownloading.value = false
       processing.value = false
       processingProgress.value = 0
@@ -335,6 +316,7 @@ function handleSubmit() {
     forms[index]?.validate()
     return
   }
+  if (requiresCheck.value && !confirmed.value) return
   if (hasMultipleTransactions.value) emit('scanCompleteMultiple', multipleFormData.value)
   else emit('scanComplete', formData.value)
 }
@@ -356,13 +338,15 @@ function handleClose() {
 
 function resetScanner() {
   scanId++
+  checkingTotal.value = false
+  confirmed.value = false
   showLimitInfo.value = false
   isEngineDownloading.value = false
   hasMultipleTransactions.value = false
   incomplete.value = false
   processing.value = false
   processingProgress.value = 0
-  previewImage.value = null
+  clearPreviewImage()
   detailedResult.value = null
   showPreview.value = false
   showFullscreenImage.value = false
@@ -384,16 +368,6 @@ function handleRescan() {
   nextTick(() => takeButton.value?.focus())
 }
 
-const confidenceLabel = computed(() => {
-  const level = detailedResult.value?.confidenceLevel
-  if (!level) return ''
-  return level === 'high'
-    ? t('scanner.confidenceHigh')
-    : level === 'medium'
-      ? t('scanner.confidenceMedium')
-      : t('scanner.confidenceLow')
-})
-
 function formatDisplayDate(isoDate: string | undefined): string {
   if (!isoDate) return '—'
   const [y, m, d] = isoDate.split('-')
@@ -401,6 +375,7 @@ function formatDisplayDate(isoDate: string | undefined): string {
 }
 
 onUnmounted(() => {
+  clearPreviewImage()
   scanId++
 })
 const takeButton = ref<HTMLButtonElement>()
@@ -418,6 +393,14 @@ const difference = computed(() =>
   Math.abs((detailedResult.value?.detectedAmount || 0) - reviewTotal.value),
 )
 
+const requiresCheck = computed(
+  () =>
+    !!detailedResult.value?.detectedAmount &&
+    (difference.value > 0 || detailedResult.value.confidenceLevel !== 'high'),
+)
+watch([reviewTotal, hasMultipleTransactions, detailedResult], () => {
+  confirmed.value = false
+})
 // Native touch scrolling, plus discrete pan controls for pointer and keyboard.
 const viewer = ref<HTMLElement>()
 const imageScale = ref(1)
@@ -509,6 +492,9 @@ function moveDrag(e: PointerEvent) {
         :progress="processing ? processingProgress : undefined"
         :loading="isEngineDownloading"
       />
+      <p v-if="checkingTotal" role="status" class="text-center text-sm text-[var(--coffee)]">
+        {{ t('scanCheck.again') }}
+      </p>
       <input
         ref="camera"
         type="file"
@@ -563,11 +549,7 @@ function moveDrag(e: PointerEvent) {
             {{ detailedResult.merchant || t('scanner.scanResultTitle') }}
           </p>
           <p class="text-[13px] text-[var(--muted)]">
-            {{ formatDisplayDate(detailedResult.date) }} · {{ t('scanner.confidence') }}
-            {{ confidenceLabel.toLowerCase() }}
-          </p>
-          <p class="mt-1 text-sm" v-if="detailedResult.detectedAmount">
-            {{ t('access.detected') }} <b>{{ formatIDR(detailedResult.detectedAmount) }}</b>
+            {{ formatDisplayDate(detailedResult.date) }}
           </p>
         </div>
         <button
@@ -580,6 +562,7 @@ function moveDrag(e: PointerEvent) {
           <RotateCcw :size="18" />
         </button>
         <div class="scan-tools">
+          <ReceiptCheck :result="detailedResult" class="pb-3" />
           <details v-if="detailedResult.items?.length">
             <summary>{{ t('scanner.viewItemBreakdown') }} <ChevronDown :size="16" /></summary>
             <div
@@ -587,10 +570,14 @@ function moveDrag(e: PointerEvent) {
               :key="index"
               class="flex justify-between gap-3 py-1 text-sm"
             >
-              <span class="[overflow-wrap:anywhere]"
-                >{{ item.quantity || 1 }} × {{ item.name }}</span
-              >
-              <b>{{ formatIDR(item.price * (item.quantity || 1)) }}</b>
+              <span class="min-w-0 [overflow-wrap:anywhere]">
+                {{ item.quantity || 1 }} × {{ item.name }}
+                <span v-if="item.discount" class="block text-xs text-[var(--muted)]">
+                  {{ formatIDR(item.price * (item.quantity || 1)) }} −
+                  {{ formatIDR(item.discount) }}
+                </span>
+              </span>
+              <b class="shrink-0">{{ formatIDR(lineAmount(item)) }}</b>
             </div>
           </details>
           <details>
@@ -655,16 +642,32 @@ function moveDrag(e: PointerEvent) {
               t('access.receiptDiff', { amount: formatIDR(difference) })
             }}</template
           >
+          <template v-else-if="detailedResult.confidenceLevel !== 'high'"
+            ><TriangleAlert :size="17" />{{ t('scanCheck.verify') }}</template
+          >
           <template v-else><Check :size="17" />{{ t('access.matched') }}</template>
         </p>
         <p v-else>{{ t('transaction.total') }}</p>
         <strong>{{ formatIDR(reviewTotal) }}</strong>
       </div>
+      <label v-if="requiresCheck && isValid" class="mb-2 flex min-h-11 items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          v-model="confirmed"
+          class="size-5 shrink-0 rounded-md border-[var(--muted)] text-[#79553c]"
+        />
+        {{ t('scanCheck.manual', { amount: formatIDR(reviewTotal) }) }}
+      </label>
       <div class="flex gap-2">
         <BaseButton variant="secondary" :disabled="saving" @click="handleClose" class="flex-1">{{
           t('scanner.cancel')
         }}</BaseButton>
-        <BaseButton :loading="saving" @click="handleSubmit" class="min-w-0 flex-[1.6] !px-2">
+        <BaseButton
+          :loading="saving"
+          :disabled="isValid && requiresCheck && !confirmed"
+          @click="handleSubmit"
+          class="min-w-0 flex-[1.6] !px-2"
+        >
           {{
             hasMultipleTransactions
               ? t('entry.save', { count: multipleFormData.length })

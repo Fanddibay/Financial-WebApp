@@ -198,60 +198,40 @@ function applySharpeningFilter(imageData: ImageData, width: number, height: numb
   return new ImageData(newData, width, height)
 }
 
-/**
- * Alternative: Simple preprocessing that's faster but less effective
- * Use this if full preprocessing is too slow
- */
-export async function quickPreprocessImageForOCR(imageFile: File): Promise<File> {
-  return new Promise((resolve, reject) => {
+// Keep small thermal print legible without allocating a full-resolution phone
+// photo on canvas. The second pass samples at a different scale, from the original.
+export async function quickPreprocessImageForOCR(file: File, retry = false): Promise<File> {
+  const url = URL.createObjectURL(file)
+  try {
     const img = new Image()
-    img.onload = () => {
-      const canvas = document.createElement('canvas')
-      const ctx = canvas.getContext('2d')
-      if (!ctx) {
-        reject(new Error('Could not get canvas context'))
-        return
-      }
-
-      // Set canvas size (max 2000px for performance)
-      const maxSize = 2000
-      let width = img.width
-      let height = img.height
-      if (width > maxSize || height > maxSize) {
-        const scale = maxSize / Math.max(width, height)
-        width = Math.floor(width * scale)
-        height = Math.floor(height * scale)
-      }
-
-      canvas.width = width
-      canvas.height = height
-
-      // Apply image smoothing for better quality
-      ctx.imageSmoothingEnabled = true
-      ctx.imageSmoothingQuality = 'high'
-
-      // Draw with slight brightness/contrast adjustment via CSS filters
-      ctx.filter = 'contrast(1.1) brightness(1.05)'
-      ctx.drawImage(img, 0, 0, width, height)
-
-      // Convert to blob
+    img.src = url
+    await img.decode()
+    const { naturalWidth: w, naturalHeight: h } = img
+    if (!w || !h) throw new Error('Empty receipt')
+    const scale = Math.min(
+      (retry ? 1200 : 1440) / Math.min(w, h),
+      retry ? 2.5 : 3,
+      (retry ? 3000 : 3400) / Math.max(w, h),
+      Math.sqrt((retry ? 2_600_000 : 3_600_000) / (w * h)),
+    )
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(w * scale))
+    canvas.height = Math.max(1, Math.round(h * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Missing canvas context')
+    ctx.imageSmoothingQuality = 'high'
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    const blob = await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob(
-        (blob) => {
-          if (!blob) {
-            reject(new Error('Failed to create blob'))
-            return
-          }
-          const processedFile = new File([blob], imageFile.name, {
-            type: 'image/png',
-            lastModified: Date.now(),
-          })
-          resolve(processedFile)
-        },
+        (b) => (b ? resolve(b) : reject(new Error('Cannot prepare receipt'))),
         'image/png',
-        0.95
-      )
-    }
-    img.onerror = () => reject(new Error('Failed to load image'))
-    img.src = URL.createObjectURL(imageFile)
-  })
+      ),
+    )
+    canvas.width = canvas.height = 0
+    return new File([blob], 'receipt.png', { type: 'image/png' })
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }

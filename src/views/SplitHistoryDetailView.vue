@@ -343,18 +343,24 @@ onMounted(() => {
             {{ t('bill.discountLabel') }} · {{ formatIDR(split.discount) }}
           </p>
           <div v-if="split.items && split.items.length" class="mt-3 space-y-2">
-            <div class="flex flex-wrap gap-1" role="group" :aria-label="t('mobile.participants')">
-              <button
-                v-for="name in ['', ...split.participants.map((p) => p.name)]"
-                :key="name"
-                type="button"
-                class="min-h-11 max-w-full rounded-full bg-[var(--subtle)] px-4 text-sm font-semibold aria-pressed:bg-[var(--ink)] aria-pressed:text-[var(--paper)]"
-                :aria-pressed="name === personFilter"
-                @click="personFilter = name"
+            <label
+              class="flex flex-wrap items-center justify-between gap-2 text-sm text-[var(--muted)]"
+            >
+              {{ t('easySplit.ordered') }}
+              <select
+                v-model="personFilter"
+                :aria-label="t('mobile.participants')"
+                class="min-h-11 max-w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] py-2 pl-3 pr-8 font-semibold text-[var(--ink)]"
               >
-                {{ name || t('mobile.all') }}
-              </button>
-            </div>
+                <option value="">{{ t('easySplit.all') }}</option>
+                <option v-for="p in split.participants" :key="p.name" :value="p.name">
+                  {{ p.isMe ? t('split.you') : p.name }}
+                </option>
+              </select>
+            </label>
+            <p v-if="!visibleItems.length" role="status" class="text-sm text-[var(--muted)]">
+              {{ t('splitHistory.noItems') }}
+            </p>
             <div
               v-for="(item, idx) in visibleItems"
               :key="`${item.name}-${idx}`"

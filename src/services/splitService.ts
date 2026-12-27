@@ -77,7 +77,7 @@ function saveSplit(split: Split, previous?: Split) {
     else list.push(split)
     related[STORAGE_KEY] = JSON.stringify(list)
     return split
-  })
+  }, split)
 }
 
 /**

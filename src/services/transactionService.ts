@@ -93,13 +93,36 @@ export function checkBalance(
 /** All writers read the current ledger inside the same origin-wide lock. */
 export function changeLedger<T>(
   change: (rows: Transaction[], related: Record<string, string>) => T,
+  postedSplit?: Split,
 ) {
   return withLedgerLock(() => {
     const before = readTransactions()
     const rows = before.slice()
     const related: Record<string, string> = {}
     const result = change(rows, related)
-    checkBalance(computePocketBalances(before), computePocketBalances(rows), 'POCKET')
+    const after = computePocketBalances(rows)
+    if (postedSplit) {
+      // Only the personal expense being committed with its bill may overdraw a pocket.
+      // A reference on an ordinary transaction cannot opt into this exception.
+      const charge = rows.find((row) => row.id === postedSplit.expense_id)
+      if (
+        !related[keys.splits] ||
+        !charge ||
+        charge.referenceType !== 'split' ||
+        charge.referenceId !== postedSplit.id ||
+        charge.type !== 'expense' ||
+        charge.pocketId !== postedSplit.pocket_id ||
+        charge.amount !== postedSplit.my_portion
+      ) {
+        throw new Error('Transaksi patungan tidak sesuai.')
+      }
+      const net = after[charge.pocketId]
+      if (net === undefined || !Number.isSafeInteger(net)) throw new Error('Saldo tidak valid.')
+      // Exclude this one charge from validation only. The saved ledger keeps the
+      // full expense so future credits offset the deficit exactly once.
+      after[charge.pocketId] = net + charge.amount
+    }
+    checkBalance(computePocketBalances(before), after, 'POCKET')
     checkBalance(computeGoalPrincipal(before), computeGoalPrincipal(rows), 'GOAL')
     commitStorage({ ...related, [keys.transactions]: JSON.stringify(rows) })
     return result

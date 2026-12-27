@@ -28,6 +28,37 @@ beforeEach(() => {
 })
 
 describe('backup compatibility', () => {
+  it('restores the linked negative split and counts later income only once', async () => {
+    const { computePocketBalances } = await import('@/services/transactionService')
+    const bill = await splitService.create(
+      'Kafe',
+      80000,
+      0,
+      0,
+      false,
+      [
+        { name: 'A', isMe: true, amount: 0 },
+        { name: 'B', amount: 0 },
+      ],
+      MAIN_POCKET_ID,
+    )
+    const file = await encrypt(collectAppData())
+    localStorage.clear()
+    await importData(file, pass)
+    expect(splitService.getById(bill.id)?.expense_id).toBe(bill.expense_id)
+    expect(computePocketBalances(await tx.getAll())[MAIN_POCKET_ID]).toBe(-40000)
+    await tx.create({
+      type: 'income',
+      amount: 50000,
+      description: 'Gaji',
+      category: 'Gaji',
+      date: '2025-01-01',
+      pocketId: MAIN_POCKET_ID,
+    })
+    expect(computePocketBalances(await tx.getAll())[MAIN_POCKET_ID]).toBe(10000)
+    expect(await tx.getAll()).toHaveLength(2)
+  })
+
   it('restores 5000 rows including references once and rejects a stale preview', async () => {
     const row = await tx.create({
       type: 'income',

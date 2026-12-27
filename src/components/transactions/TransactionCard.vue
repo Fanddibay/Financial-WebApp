@@ -1,16 +1,3 @@
-<script lang="ts">
-import {
-  ArrowLeftRight, Banknote, BriefcaseBusiness, CarFront, ChartNoAxesCombined,
-  Coffee, Gamepad2, Gift, HeartPulse, Package, ReceiptText, ShoppingBag, Utensils,
-} from '@lucide/vue'
-
-const icons = new Map<string, typeof Package>([
-  ['🍽️', Utensils], ['🚗', CarFront], ['🛍️', ShoppingBag], ['📋', ReceiptText],
-  ['🎮', Gamepad2], ['🏥', HeartPulse], ['☕', Coffee], ['📈', ChartNoAxesCombined],
-  ['💵', Banknote], ['💼', BriefcaseBusiness], ['💰', Banknote], ['🎁', Gift],
-] as const)
-</script>
-
 <script setup lang="ts">
 import { computed, inject } from 'vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
@@ -18,7 +5,8 @@ import { useRouter } from 'vue-router'
 import type { Transaction } from '@/types/transaction'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { formatIDR } from '@/utils/currency'
-import { getCategoryIcon } from '@/utils/categoryIcons'
+import { categoryGlyph } from './categoryGlyph'
+import { ArrowLeftRight, ChevronRight, Ellipsis } from '@lucide/vue'
 import { usePocketStore } from '@/stores/pocket'
 import { useGoalStore } from '@/stores/goal'
 import { useI18n } from 'vue-i18n'
@@ -33,6 +21,7 @@ interface Props {
   contextPocketId?: string
   /** When true (e.g. on pocket/goal detail), clicking a transfer card does not navigate to the other pocket/goal. */
   disableTransferNavigation?: boolean
+  historyRow?: boolean
   hideActions?: boolean
   hideAmount?: boolean
   /** List style: no card border/background, full-width row with bottom border only */
@@ -56,7 +45,7 @@ const setOpenMenuId = inject<(id: string | null) => void>('transactionMenuSetOpe
 
 const isMenuOpen = computed(() => openMenuId.value === props.transaction.id)
 
-function toggleMenu(e: MouseEvent) {
+function toggleMenu(e: Event) {
   e.stopPropagation()
   const next = openMenuId.value === props.transaction.id ? null : props.transaction.id
   setOpenMenuId(next)
@@ -70,7 +59,7 @@ const formattedAmount = computed(() => props.hideAmount ? 'Rp ••••••
 const categoryIcon = computed(() => {
   const { category, type } = props.transaction
   if (type === 'transfer') return ArrowLeftRight
-  return icons.get(getCategoryIcon(category, type)) ?? Package
+  return categoryGlyph(category,type)
 })
 
 const displayTitle = computed(() => {
@@ -81,7 +70,9 @@ const displayTitle = computed(() => {
   if (!isTransfer.value) return desc
   const pid = props.contextPocketId
   const fromId = props.transaction.pocketId
-  const toId = props.transaction.transferToPocketId
+  const toId = props.transaction.transferToGoalId
+    ? 'goal:' + props.transaction.transferToGoalId
+    : props.transaction.transferToPocketId
   const fromName = props.transaction.goalId
     ? goalStore.getGoalById(props.transaction.goalId)?.name
     : pocketStore.getPocketById(fromId)?.name
@@ -146,6 +137,9 @@ const pocketLabel = computed(() => {
 
 const isInflow = computed(() => {
   if (!isTransfer.value) return props.transaction.type === 'income'
+  if (props.contextPocketId?.startsWith('goal:')) {
+    return props.transaction.transferToGoalId === props.contextPocketId.slice(5)
+  }
   return !!props.contextPocketId && props.contextPocketId === props.transaction.transferToPocketId
 })
 
@@ -172,6 +166,14 @@ function handleCardClick(e: Event) {
   const target = e.target as HTMLElement
   if (target.closest('button') || target.closest('[role="menu"]') || isMenuOpen.value) return
 
+  if (props.historyRow) {
+    toggleMenu(e)
+    return
+  }
+  openSource()
+}
+function openSource() {
+  setOpenMenuId(null)
   const tx = props.transaction
   if (props.disableTransferNavigation && tx.type === 'transfer') return
 
@@ -191,9 +193,10 @@ function handleCardClick(e: Event) {
 
 <template>
   <div :data-type="transaction.type"
-    :tabindex="disableTransferNavigation && isTransfer ? undefined : 0"
+    :tabindex="historyRow || (disableTransferNavigation && isTransfer) ? undefined : 0"
     @keydown.enter.self="handleCardClick"
     :class="[
+      { 'price-below': historyRow && !hideAmount && transaction.amount >= 1_000_000_000 },
       'tx-row relative flex cursor-pointer items-center justify-between gap-2 transition',
       flat
         ? 'border-b border-slate-200 last:border-0 py-3.5 dark:border-slate-700 hover:bg-slate-50/50 dark:hover:bg-slate-700/30'
@@ -233,7 +236,7 @@ function handleCardClick(e: Event) {
       </div>
     </div>
     <!-- Right: amount + pocket (stacked), dots vertical di samping -->
-    <div class="flex max-w-[52%] items-center gap-1">
+    <div class="tx-price flex max-w-[52%] items-center gap-1">
       <div class="flex min-w-0 flex-col items-end gap-0.5 text-right [overflow-wrap:anywhere]">
         <span :class="['text-sm font-semibold tabular-nums tracking-[-.025em]', amountClass]">
           {{ isTransfer && !contextPocketId ? '' : isInflow ? '+' : '−' }}{{ formattedAmount }}
@@ -245,16 +248,25 @@ function handleCardClick(e: Event) {
       <div :class="{ hidden: hideActions }" class="relative shrink-0">
         <button v-if="!hideActions" type="button" aria-haspopup="dialog" :aria-expanded="isMenuOpen"
           class="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-200/80 hover:text-slate-700 dark:hover:bg-slate-600 dark:hover:text-slate-300"
-          :aria-label="t('transaction.actions')" @click="toggleMenu">
-          <font-awesome-icon :icon="['fas', 'ellipsis-vertical']" class="h-4 w-4" />
+          :aria-label="historyRow ? t('book.open', {name:displayTitleMain || displayTitle || transaction.category}) : t('transaction.actions')" @click="toggleMenu" >
+          <Ellipsis v-if="historyRow" :size="18" />
+          <font-awesome-icon v-else :icon="['fas', 'ellipsis-vertical']" class="h-4 w-4" />
         </button>
         <BottomSheet v-if="isMenuOpen" :is-open="isMenuOpen" :title="t('transaction.actions')" @close="setOpenMenuId(null)">
           <div class="engraved mb-3 rounded-2xl bg-[var(--subtle)] p-4 [overflow-wrap:anywhere]">
             <p class="text-sm text-[var(--muted)]">{{ new Date(transaction.date.slice(0,10) + 'T12:00:00').toLocaleDateString(locale, { dateStyle:'medium' }) }} · {{ transaction.category }}</p>
-            <p class="money-figure my-2">{{ isTransfer && !contextPocketId ? '' : isInflow ? '+' : '−' }}{{ formattedAmount }}</p>
+            <p class="money-figure my-2" :class="{ '!text-[17px]': historyRow && !hideAmount && transaction.amount >= 1_000_000_000_000 }">{{ isTransfer && !contextPocketId ? '' : isInflow ? '+' : '−' }}{{ formattedAmount }}</p>
             <p class="font-semibold">{{ displayTitle || transaction.description || transaction.category }}</p>
             <p class="text-sm">{{ pocketLabel }}</p>
           </div>
+          <template v-if="historyRow">
+            <RouterLink v-if="transaction.referenceType === 'split' && transaction.referenceId" class="source" :to="{ name:'split-history-detail', params:{id:transaction.referenceId} }">
+              {{ t('book.openSplit') }}<ChevronRight :size="16"/>
+            </RouterLink>
+            <button v-if="pocketLabel" class="source" type="button" @click="openSource">
+              {{ t(transaction.goalId || transaction.transferToGoalId ? 'book.openGoal':'book.openPocket') }}<ChevronRight :size="16"/>
+            </button>
+          </template>
           <div class="flex flex-wrap gap-2">
             <button v-if="allowEdit" type="button"
               class="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--subtle)] px-3 py-2.5 text-left text-sm text-slate-700 transition hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/50"
@@ -263,7 +275,7 @@ function handleCardClick(e: Event) {
               {{ t('common.edit') }}
             </button>
             <button type="button"
-              class="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--subtle)] px-3 py-2.5 text-left text-sm text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+              class="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--subtle)] px-3 py-2.5 text-left text-sm text-red-700 transition hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-900/20"
               @click="handleDelete">
               <font-awesome-icon :icon="['fas', 'trash']" class="h-4 w-4" />
               {{ t('common.delete') }}
@@ -276,6 +288,8 @@ function handleCardClick(e: Event) {
 </template>
 
 <style scoped>
+.source{display:flex;width:100%;min-height:48px;align-items:center;justify-content:space-between;color:var(--coffee);font-weight:620;font-size:14px;margin-bottom:8px;border-bottom:1px solid var(--line)}
+
 .tx-symbol { color: var(--coffee); background: var(--subtle) }
 [data-type="income"] .tx-symbol { color: #31765a; background: #e8f4ec }
 [data-type="transfer"] .tx-symbol { color: #704b2b; background: #efdfcf }

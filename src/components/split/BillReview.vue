@@ -29,25 +29,29 @@ const rows = computed(() => attributedItems(props.items ?? [], props.people))
       <p>{{ place || t('split.totalBill') }}</p>
       <p class="money-figure mt-1">{{ formatIDR(total) }}</p>
       <template #foot>
-        <span class="py-2">{{ t('split.yourPortion') }}</span>
+        <span class="py-2">{{ t('easySplit.collect') }}</span>
         <strong class="text-base tabular-nums">{{
-          formatIDR(people.find((p) => p.isMe)?.amount ?? 0)
+          formatIDR(total - (people.find((p) => p.isMe)?.amount ?? 0))
         }}</strong>
       </template>
     </SplitTicket>
     <p v-if="free" class="text-sm text-[var(--coffee)]">{{ t('bill.free', { names: free }) }}</p>
     <div v-for="(person, i) in people" :key="person.name" class="person-row">
-      <BillAvatar :index="i" :name="person.isMe ? t('split.you') : person.name" />
-      <strong class="min-w-0 flex-1">{{ person.isMe ? t('split.you') : person.name }}</strong>
-      <strong class="max-w-[60%] tabular-nums">{{ formatIDR(person.amount) }}</strong>
-      <details v-if="items?.length" class="group w-full">
-        <summary
-          class="flex min-h-11 cursor-pointer list-none items-center justify-between text-[var(--coffee)]"
+      <component :is="items?.length ? 'details' : 'div'" class="group w-full">
+        <component
+          :is="items?.length ? 'summary' : 'div'"
+          class="flex min-h-11 list-none items-center gap-2.5"
         >
-          {{ t('splitHistory.items')
-          }}<ChevronDown :size="18" class="transition-transform group-open:rotate-180" />
-        </summary>
-        <div class="space-y-2 pb-2 text-[var(--muted)]">
+          <BillAvatar :index="i" :name="person.isMe ? t('split.you') : person.name" />
+          <strong class="min-w-0 flex-1">{{ person.isMe ? t('split.you') : person.name }}</strong>
+          <strong class="max-w-[55%] tabular-nums">{{ formatIDR(person.amount) }}</strong>
+          <ChevronDown
+            v-if="items?.length"
+            :size="18"
+            class="shrink-0 text-[var(--coffee)] motion-safe:transition-transform group-open:rotate-180"
+          />
+        </component>
+        <div v-if="items?.length" class="space-y-2 pt-2 pb-2 text-[var(--muted)]">
           <div
             v-for="(item, j) in rows.filter((row) => row.participant_name === person.name)"
             :key="j"
@@ -74,7 +78,7 @@ const rows = computed(() => attributedItems(props.items ?? [], props.people))
             >
           </div>
         </div>
-      </details>
+      </component>
     </div>
   </div>
 </template>
@@ -85,7 +89,7 @@ const rows = computed(() => attributedItems(props.items ?? [], props.people))
   align-items: center;
   gap: 2px 10px;
   border-bottom: 1px solid var(--line);
-  padding-bottom: 10px;
+  padding-bottom: 6px;
   font-size: 14px;
 }
 summary::-webkit-details-marker {

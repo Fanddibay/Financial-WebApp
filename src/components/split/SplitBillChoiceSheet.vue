@@ -1,157 +1,76 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import BottomSheet from '@/components/ui/BottomSheet.vue'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import { Check, Equal, ListOrdered, ReceiptText } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
+import type { SplitMode } from '@/types/split'
+import BottomSheet from '@/components/ui/BottomSheet.vue'
 
-const emit = defineEmits<{
-  close: []
-  manual: []
-  takePhoto: []
-  upload: []
-}>()
-
-const props = defineProps<{ isOpen: boolean }>()
 const { t } = useI18n()
-const step = ref<'main' | 'camera'>('main')
-
-watch(
-  () => props.isOpen,
-  (open) => {
-    if (open) step.value = 'main'
-  },
-)
-
-function goToCamera() {
-  step.value = 'camera'
-}
-
-function goBack() {
-  step.value = 'main'
-}
-
-function handleManual() {
-  emit('manual')
-  emit('close')
-}
-
-function handleTakePhoto() {
-  emit('takePhoto')
-  emit('close')
-}
-
-function handleUpload() {
-  emit('upload')
-  emit('close')
-}
+defineProps<{ isOpen: boolean; mode: SplitMode; allowItems: boolean }>()
+const emit = defineEmits<{ close: []; choose: [mode: SplitMode] }>()
+const choices = [
+  { value: 'equal', icon: Equal },
+  { value: 'custom', icon: ListOrdered },
+  { value: 'items', icon: ReceiptText },
+] as const
 </script>
-
 <template>
   <BottomSheet
     :is-open="isOpen"
-    :title="step === 'camera' ? t('split.byCameraTitle') : t('split.entryTitle')"
-    :subtitle="step === 'camera' ? t('split.byCameraSubtitle') : undefined"
-    max-height="60"
+    :title="t('bill.mode')"
+    :overlay-z-index="220"
     @close="emit('close')"
   >
-    <div class="space-y-3 pb-4">
-      <!-- Main: Manual | By Camera -->
-      <template v-if="step === 'main'">
+    <div class="grid gap-2">
+      <template v-for="{ value, icon } in choices" :key="value">
         <button
+          v-if="allowItems || value !== 'items'"
           type="button"
-          class="flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-brand/40 hover:bg-brand/5 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40"
-          @click="handleManual"
+          class="split-option"
+          :aria-pressed="mode === value"
+          @click="emit('choose', value)"
         >
-          <span
-            class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300"
-          >
-            <font-awesome-icon :icon="['fas', 'keyboard']" class="h-6 w-6" />
+          <span class="option-symbol"><component :is="icon" :size="21" /></span>
+          <span class="min-w-0 flex-1">
+            <strong class="block text-base">{{ t('bill.' + value) }}</strong>
+            <span class="mt-0.5 block text-sm leading-snug text-[var(--muted)]">{{
+              t('easySplit.' + value)
+            }}</span>
           </span>
-          <div class="min-w-0 flex-1">
-            <p class="font-semibold text-slate-900 dark:text-slate-100">
-              {{ t('split.manualOption') }}
-            </p>
-            <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-              {{ t('split.manualOptionDesc') }}
-            </p>
-          </div>
-          <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-5 w-5 shrink-0 text-slate-400" />
+          <Check v-if="mode === value" :size="20" class="shrink-0" />
         </button>
-        <button
-          type="button"
-          class="flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-brand/40 hover:bg-brand/5 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40"
-          @click="goToCamera"
-        >
-          <span
-            class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400"
-          >
-            <font-awesome-icon :icon="['fas', 'camera']" class="h-6 w-6" />
-          </span>
-          <div class="min-w-0 flex-1">
-            <p class="font-semibold text-slate-900 dark:text-slate-100">
-              {{ t('split.scanReceiptOption') }}
-            </p>
-            <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-              {{ t('split.scanReceiptOptionDesc') }}
-            </p>
-          </div>
-          <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-5 w-5 shrink-0 text-slate-400" />
-        </button>
-      </template>
-
-      <!-- Camera sub: Foto langsung | Upload -->
-      <template v-else>
-        <button
-          type="button"
-          class="flex items-center gap-3 text-sm font-medium text-slate-600 dark:text-slate-400"
-          @click="goBack"
-        >
-          <font-awesome-icon :icon="['fas', 'chevron-left']" class="h-4 w-4" />
-          {{ t('nav.back') }}
-        </button>
-        <div class="space-y-3 pt-2">
-          <button
-            type="button"
-            class="flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-brand/40 hover:bg-brand/5 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40"
-            @click="handleTakePhoto"
-          >
-            <span
-              class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand/15 text-brand dark:bg-brand/25"
-            >
-              <font-awesome-icon :icon="['fas', 'camera']" class="h-6 w-6" />
-            </span>
-            <div class="min-w-0 flex-1">
-              <p class="font-semibold text-slate-900 dark:text-slate-100">
-                {{ t('split.takePhotoOption') }}
-              </p>
-              <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-                {{ t('split.takePhotoOptionDesc') }}
-              </p>
-            </div>
-            <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-5 w-5 shrink-0 text-slate-400" />
-          </button>
-          <button
-            type="button"
-            class="flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-brand/40 hover:bg-brand/5 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40"
-            @click="handleUpload"
-          >
-            <span
-              class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300"
-            >
-              <font-awesome-icon :icon="['fas', 'upload']" class="h-6 w-6" />
-            </span>
-            <div class="min-w-0 flex-1">
-              <p class="font-semibold text-slate-900 dark:text-slate-100">
-                {{ t('split.uploadOption') }}
-              </p>
-              <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-                {{ t('split.uploadOptionDesc') }}
-              </p>
-            </div>
-            <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-5 w-5 shrink-0 text-slate-400" />
-          </button>
-        </div>
       </template>
     </div>
   </BottomSheet>
 </template>
+<style scoped>
+.split-option {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 20px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.split-option[aria-pressed='true'] {
+  border-color: var(--coffee);
+  background: var(--subtle);
+}
+.option-symbol {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 16px;
+  background: var(--latte);
+  color: #412b1d;
+}
+.split-option:nth-child(2) .option-symbol {
+  background: #c6dcd2;
+}
+.split-option:nth-child(3) .option-symbol {
+  background: #f1cfbf;
+}
+</style>
