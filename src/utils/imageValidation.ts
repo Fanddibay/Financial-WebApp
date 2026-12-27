@@ -50,13 +50,13 @@ export async function detectBlur(imageSrc: string): Promise<{ isBlurred: boolean
       for (let y = 1; y < canvas.height - 1; y += step) {
         for (let x = 1; x < canvas.width - 1; x += step) {
           const idx = (y * canvas.width + x) * 4
-          const gray = (data[idx] + data[idx + 1] + data[idx + 2]) / 3
+          const gray = (data[idx]! + data[idx + 1]! + data[idx + 2]!) / 3
 
           const rightIdx = (y * canvas.width + Math.min(x + 1, canvas.width - 1)) * 4
-          const rightGray = (data[rightIdx] + data[rightIdx + 1] + data[rightIdx + 2]) / 3
+          const rightGray = (data[rightIdx]! + data[rightIdx + 1]! + data[rightIdx + 2]!) / 3
 
           const bottomIdx = (Math.min(y + 1, canvas.height - 1) * canvas.width + x) * 4
-          const bottomGray = (data[bottomIdx] + data[bottomIdx + 1] + data[bottomIdx + 2]) / 3
+          const bottomGray = (data[bottomIdx]! + data[bottomIdx + 1]! + data[bottomIdx + 2]!) / 3
 
           const laplacianValue = Math.abs(gray - rightGray) + Math.abs(gray - bottomGray)
           laplacian.push(laplacianValue)
@@ -112,9 +112,9 @@ export async function detectLowLight(imageSrc: string): Promise<{ isLowLight: bo
 
       // Sample pixels (every 10th pixel for performance)
       for (let i = 0; i < data.length; i += 40) {
-        const r = data[i]
-        const g = data[i + 1]
-        const b = data[i + 2]
+        const r = data[i]!
+        const g = data[i + 1]!
+        const b = data[i + 2]!
         const brightness = (r + g + b) / 3
         totalBrightness += brightness
         pixelCount++

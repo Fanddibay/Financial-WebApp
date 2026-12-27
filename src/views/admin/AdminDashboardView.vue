@@ -152,10 +152,10 @@ function formatDate(dateString: string | null): string {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-50 pb-20 dark:bg-slate-900">
+  <div class="admin-page reveal-section">
     <!-- Header -->
-    <div class="sticky top-0 z-10 border-b border-slate-200 bg-white/80 backdrop-blur dark:border-slate-700 dark:bg-slate-900/80">
-      <div class="mx-auto max-w-[430px] px-4 py-4">
+    <div class="admin-heading">
+      <div class="admin-section">
         <div class="mb-4">
           <h1 class="text-2xl font-bold text-slate-900 dark:text-slate-100">
             License Management
@@ -166,7 +166,7 @@ function formatDate(dateString: string | null): string {
         </div>
 
         <!-- Stats Cards -->
-        <div class="mb-4 grid grid-cols-2 gap-3">
+        <div class="admin-stats engraved mb-4 grid grid-cols-2 gap-3">
           <div class="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800">
             <p class="text-xs text-slate-600 dark:text-slate-400">Total</p>
             <p class="text-xl font-bold text-slate-900 dark:text-slate-100">{{ stats.total }}</p>
@@ -178,28 +178,29 @@ function formatDate(dateString: string | null): string {
         </div>
 
         <!-- Filters -->
-        <div class="space-y-3">
+        <div class="admin-filters">
           <div class="relative">
             <FontAwesomeIcon
               :icon="['fas', 'magnifying-glass']"
               class="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400" />
             <BaseInput
               v-model="filters.search"
-              type="text"
+              type="search"
+              aria-label="Search by token"
               placeholder="Search by token..."
-              class="w-full pl-9" />
+              class="admin-search" />
           </div>
 
           <BaseSelect
             v-model="filters.status"
             :options="statusOptions"
-            label="Status Filter" />
+            aria-label="Status" />
         </div>
       </div>
     </div>
 
     <!-- Content -->
-    <div class="mx-auto max-w-[430px] px-4 py-4">
+    <div class="admin-section">
       <!-- Loading State -->
       <div v-if="loading && licenses.length === 0" class="py-12 text-center">
         <FontAwesomeIcon :icon="['fas', 'spinner']" class="mb-4 text-3xl animate-spin text-slate-400" />
@@ -223,14 +224,14 @@ function formatDate(dateString: string | null): string {
       <!-- Table with Pagination -->
       <div v-else>
         <!-- Rows Per Page Selector (above table) -->
-        <div class="mb-4 flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
           <div class="flex items-center gap-2">
             <span class="text-xs font-medium text-slate-600 dark:text-slate-400">Show:</span>
             <div class="w-32">
               <BaseSelect
                 v-model="rowsPerPageSelect"
                 :options="rowsPerPageOptions"
-                label="" />
+                aria-label="Rows per page" />
             </div>
           </div>
           <div class="text-xs text-slate-600 dark:text-slate-400">
@@ -238,7 +239,7 @@ function formatDate(dateString: string | null): string {
           </div>
         </div>
 
-        <!-- Table with horizontal scroll on mobile -->
+        <!-- The same rows stack into labelled cards on narrow screens. -->
         <div class="overflow-x-auto -mx-4 px-4">
           <table class="w-full min-w-[640px] border-collapse">
             <thead class="bg-slate-100 dark:bg-slate-800">
@@ -266,7 +267,7 @@ function formatDate(dateString: string | null): string {
                 :key="license.token"
                 class="border-b border-slate-200 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-700/50">
               <!-- License Token -->
-              <td class="px-3 py-4">
+              <td data-label="License Token" class="px-3 py-4">
                 <div class="flex items-center gap-2">
                   <code class="rounded bg-slate-100 px-2 py-1 text-xs font-mono text-slate-900 dark:bg-slate-700 dark:text-slate-100">
                     {{ license.token }}
@@ -274,14 +275,14 @@ function formatDate(dateString: string | null): string {
                   <button
                     @click="handleCopyToken(license.token)"
                     class="rounded p-1.5 text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-600 dark:hover:bg-slate-600 dark:hover:text-slate-300"
-                    title="Copy token">
+                    aria-label="Copy token" title="Copy token">
                     <FontAwesomeIcon :icon="['fas', 'copy']" class="text-sm" />
                   </button>
                 </div>
               </td>
 
               <!-- Status -->
-              <td class="px-3 py-4">
+              <td data-label="Status" class="px-3 py-4">
                 <span
                   :class="[
                     'inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium',
@@ -292,21 +293,21 @@ function formatDate(dateString: string | null): string {
               </td>
 
               <!-- Device ID -->
-              <td class="px-3 py-4">
+              <td data-label="Device ID" class="px-3 py-4">
                 <span class="text-xs text-slate-600 dark:text-slate-400">
                   {{ license.device_id || '—' }}
                 </span>
               </td>
 
               <!-- Activated At -->
-              <td class="px-3 py-4">
+              <td data-label="Activated At" class="px-3 py-4">
                 <span class="text-xs text-slate-600 dark:text-slate-400">
                   {{ formatDate(license.activated_at) }}
                 </span>
               </td>
 
               <!-- Actions -->
-              <td class="px-3 py-4">
+              <td data-label="Actions" class="px-3 py-4">
                 <div class="flex items-center gap-2">
                   <BaseButton
                     v-if="license.status !== 'active'"
@@ -339,7 +340,7 @@ function formatDate(dateString: string | null): string {
           </div>
 
           <!-- Pagination Buttons -->
-          <div class="flex items-center gap-2">
+          <div class="admin-pagination flex flex-wrap justify-center items-center gap-2">
             <!-- Previous Button -->
             <BaseButton
               variant="secondary"

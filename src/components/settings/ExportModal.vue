@@ -23,8 +23,6 @@ const emit = defineEmits<{
 const passphrase = ref('')
 const confirmPassphrase = ref('')
 const isLoading = ref(false)
-const showPassphrase = ref(false)
-const showConfirmPassphrase = ref(false)
 const errors = ref({
   passphrase: '',
   confirmPassphrase: '',
@@ -77,9 +75,9 @@ function handleClose() {
 
 <template>
   <BottomSheet :is-open="isOpen" :title="t('dataManagement.exportModal.title')"
-    :subtitle="t('dataManagement.exportModal.subtitle')" max-height="70" @close="handleClose">
-    <div class="-space-y-4">
-      <div class="rounded-lg bg-blue-50 p-3 mb-8 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
+    :subtitle="t('dataManagement.exportModal.subtitle')" max-height="85" @close="handleClose">
+    <div class="space-y-4">
+      <div class="rounded-lg bg-blue-50 p-3 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
         <div class="flex items-start gap-2">
           <font-awesome-icon :icon="['fas', 'circle-info']" class="mt-0.5 text-blue-600 dark:text-blue-400" />
           <div class="flex-1 text-sm text-blue-800 dark:text-blue-300">
@@ -89,35 +87,17 @@ function handleClose() {
         </div>
       </div>
 
-      <div class="sm:space-y-4 -space-y-6 sm:pb-10 pb-0 ">
+      <div class="space-y-4">
         <div class="relative">
           <BaseInput v-model="passphrase" :label="t('dataManagement.exportModal.passphraseLabel')"
-            :type="showPassphrase ? 'text' : 'password'" :error="errors.passphrase"
+            type="password" revealable autocomplete="off" :error="errors.passphrase"
             :placeholder="t('dataManagement.exportModal.passphrasePlaceholder')" />
-          <button type="button" @click.stop.prevent="showPassphrase = !showPassphrase"
-            class="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors">
-            <div class="absolute  right-4 top-1/2 sm:top-1/2 sm:translate-y-[25%] -translate-y-[105%]">
-              <div class="flex gap-1.5 items-center">
-                <font-awesome-icon :icon="['fas', showPassphrase ? 'eye-slash' : 'eye']" class="h-4 w-4" />
-                <!-- <span>{{ showPassphrase ? t('common.hide') : t('common.show') }}</span> -->
-              </div>
-            </div>
-          </button>
         </div>
 
         <div class="relative">
           <BaseInput v-model="confirmPassphrase" :label="t('dataManagement.exportModal.confirmPassphraseLabel')"
-            :type="showConfirmPassphrase ? 'text' : 'password'" :error="errors.confirmPassphrase"
+            type="password" revealable autocomplete="off" :error="errors.confirmPassphrase"
             :placeholder="t('dataManagement.exportModal.confirmPassphrasePlaceholder')" />
-          <button type="button" @click.stop.prevent="showConfirmPassphrase = !showConfirmPassphrase"
-            class="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors">
-            <div class="absolute  right-4 top-1/2 sm:top-1/2 sm:translate-y-[25%] -translate-y-[105%]">
-              <div class="flex gap-1.5 items-center">
-                <font-awesome-icon :icon="['fas', showConfirmPassphrase ? 'eye-slash' : 'eye']" class="h-4 w-4" />
-                <!-- <span>{{ showConfirmPassphrase ? t('common.hide') : t('common.show') }}</span> -->
-              </div>
-            </div>
-          </button>
         </div>
       </div>
 

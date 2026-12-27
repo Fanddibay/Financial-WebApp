@@ -1,337 +1,325 @@
+import { categoryId } from '@/utils/categories'
 import type { Transaction, TransactionFormData, TransactionFilters } from '@/types/transaction'
-import { getPocketById } from '@/services/pocketService'
+import type { Pocket } from '@/types/pocket'
+import type { Goal } from '@/types/goal'
+import type { Split } from '@/types/split'
+import type { RecurringTransaction } from '@/types/recurring'
+import { isBookDate, localDate } from '@/utils/localDate'
+import { MAIN_POCKET_ID } from './pocketService'
+import { commitStorage, keys, newId, readList, withLedgerLock } from './storage'
 
-/** Prefix in description for income created from transfer when source pocket was deleted. UI shows i18n with pocket name. */
 export const DESC_PREFIX_TRANSFER_FROM_DELETED = '__transfer_from_deleted__:'
-/** Prefix in description for expense created when transfer target pocket was deleted. UI shows i18n with pocket name. */
 export const DESC_PREFIX_TRANSFER_REVERTED_DELETED = '__transfer_reverted_deleted__:'
 
-/**
- * Transaction Service Interface
- * This service layer abstracts data operations, making it easy to swap
- * localStorage for a backend API (Supabase, REST, etc.)
- */
-export interface ITransactionService {
-  getAll(): Promise<Transaction[]>
-  getById(id: string): Promise<Transaction | null>
-  create(data: TransactionFormData): Promise<Transaction>
-  createTransfer(fromPocketId: string, toPocketId: string, amount: number): Promise<Transaction>
-  createTransferToGoal(fromPocketId: string, toGoalId: string, amount: number): Promise<Transaction>
-  createWithdrawalFromGoal(fromGoalId: string, toPocketId: string, amount: number): Promise<Transaction>
-  update(id: string, data: Partial<TransactionFormData>): Promise<Transaction>
-  delete(id: string): Promise<void>
-  deleteByPocketId(pocketId: string): Promise<void>
-  getByFilters(filters: TransactionFilters): Promise<Transaction[]>
-  migratePocketIds(mainPocketId: string): void
+export function computeGoalPrincipal(list: Transaction[]) {
+  const balances: Record<string, number> = Object.create(null)
+  for (const t of list) {
+    const id = t.transferToGoalId || t.goalId
+    if (!id) continue
+    const amount = t.type === 'transfer' && t.transferToPocketId ? -t.amount : t.amount
+    balances[id] = (balances[id] ?? 0) + amount
+  }
+  return balances
 }
 
-const STORAGE_KEY = 'financial_tracker_transactions'
-
-/**
- * Generates a unique ID for transactions
- */
-function generateId(): string {
-  return `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+export function readTransactions(): Transaction[] {
+  return readList<Transaction>(keys.transactions)
 }
 
-/**
- * LocalStorage Transaction Service
- * Implements ITransactionService using localStorage
- * Can be easily replaced with an API service
- */
-class LocalStorageTransactionService implements ITransactionService {
-  private getTransactions(): Transaction[] {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY)
-      const parsed = stored ? JSON.parse(stored) : []
-      return Array.isArray(parsed) ? parsed : []
-    } catch {
-      return []
+type Entry = TransactionFormData & Pick<Transaction, 'transferToGoalId' | 'transferToPocketId'>
+
+function validateEntry(t: Entry) {
+  if (!['income', 'expense', 'transfer'].includes(t.type))
+    throw new Error('Jenis transaksi tidak valid.')
+  if (
+    !Number.isSafeInteger(t.amount) ||
+    t.amount < 0 ||
+    (!t.amount && t.referenceType !== 'split')
+  ) {
+    throw new Error('Nominal harus berupa rupiah positif.')
+  }
+  if (!isBookDate(t.date) || t.date > localDate()) throw new Error('Tanggal transaksi tidak valid.')
+  if (t.goalId && t.type === 'expense')
+    throw new Error('Goals can only receive income transactions')
+  const pockets = readList<Pocket>(keys.pockets)
+  for (const id of [t.pocketId, t.transferToPocketId]) {
+    if (id && id !== MAIN_POCKET_ID && !pockets.some((p) => p.id === id))
+      throw new Error('Kantong tidak ditemukan.')
+  }
+  if (!t.pocketId) throw new Error('Pilih kantong.')
+  const goal = t.goalId || t.transferToGoalId
+  if (goal && !readList<Goal>(keys.goals).some((g) => g.id === goal && !g.archivedAt)) {
+    throw new Error('Target tidak aktif.')
+  }
+  if (
+    t.type === 'transfer' &&
+    ((!t.transferToGoalId && !t.transferToPocketId) ||
+      (!t.goalId && t.pocketId === t.transferToPocketId))
+  )
+    throw new Error('Tujuan transfer tidak valid.')
+}
+
+export function newEntry(data: Entry): Transaction {
+  validateEntry(data)
+  const now = new Date().toISOString()
+  return {
+    ...data,
+    categoryId: categoryId(data.category),
+    id: newId(),
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
+// Existing deficits are left intact. Only reject changes that deepen a deficit.
+export function checkBalance(
+  before: Record<string, number>,
+  after: Record<string, number>,
+  kind: string,
+) {
+  for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const previous = before[id] ?? 0
+    const next = after[id] ?? 0
+    if (!Number.isSafeInteger(next)) throw new Error('Saldo tidak valid.')
+    if (next < Math.min(0, previous)) {
+      throw Object.assign(new Error('INSUFFICIENT_' + kind + '_BALANCE'), {
+        currentBalance: previous,
+        amount: previous - next,
+      })
     }
   }
+}
 
-  private saveTransactions(transactions: Transaction[]): void {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions))
+/** All writers read the current ledger inside the same origin-wide lock. */
+export function changeLedger<T>(
+  change: (rows: Transaction[], related: Record<string, string>) => T,
+) {
+  return withLedgerLock(() => {
+    const before = readTransactions()
+    const rows = before.slice()
+    const related: Record<string, string> = {}
+    const result = change(rows, related)
+    checkBalance(computePocketBalances(before), computePocketBalances(rows), 'POCKET')
+    checkBalance(computeGoalPrincipal(before), computeGoalPrincipal(rows), 'GOAL')
+    commitStorage({ ...related, [keys.transactions]: JSON.stringify(rows) })
+    return result
+  })
+}
+
+function transfer(data: Omit<Entry, 'date' | 'type' | 'category'>) {
+  return changeLedger((rows) => {
+    const tx = newEntry({ ...data, type: 'transfer', category: '', date: localDate() })
+    rows.push(tx)
+    return tx
+  })
+}
+
+export class DuplicateEntryError extends Error {
+  constructor(readonly entry: TransactionFormData) {
+    super('DUPLICATE_ENTRY')
   }
+}
 
-  migratePocketIds(mainPocketId: string): void {
-    const list = this.getTransactions()
-    let changed = false
-    const migrated = list.map((t) => {
-      const tx = t as Transaction & { pocketId?: string }
-      if (tx.pocketId) return t
-      changed = true
-      return { ...t, pocketId: mainPocketId } as Transaction
+function entryKey(row: TransactionFormData) {
+  return JSON.stringify([
+    row.type, row.date, row.pocketId, row.goalId, row.amount,
+    row.description.trim().toLowerCase().replace(/\s+/g, ' '),
+    categoryId(row.category) ?? row.category.trim().toLowerCase(),
+  ])
+}
+
+// Check both this batch and the latest storage snapshot while holding the ledger lock.
+function checkDuplicates(rows: Transaction[], items: TransactionFormData[]) {
+  const byKey = new Map<string, TransactionFormData>()
+  const dates = new Set(items.map(item => item.date))
+  for (const item of items) {
+    const key = entryKey(item)
+    if (byKey.has(key)) throw new DuplicateEntryError(item)
+    byKey.set(key, item)
+  }
+  for (const row of rows) {
+    if (!dates.has(row.date) || row.type === 'transfer') continue
+    const match = byKey.get(entryKey(row))
+    if (match) throw new DuplicateEntryError(match)
+  }
+}
+
+export const transactionService = {
+  async getAll() {
+    return readTransactions()
+  },
+  async getById(id: string) {
+    return readTransactions().find((t) => t.id === id) ?? null
+  },
+
+  async migratePocketIds(mainPocketId: string) {
+    return withLedgerLock(() => {
+      const rows = readTransactions()
+      if (rows.some((t) => !t.pocketId)) {
+        const migrated = rows.map((t) => (t.pocketId ? t : { ...t, pocketId: mainPocketId }))
+        commitStorage({ [keys.transactions]: JSON.stringify(migrated) })
+      }
     })
-    if (changed) this.saveTransactions(migrated)
-  }
+  },
 
-  async getAll(): Promise<Transaction[]> {
-    return this.getTransactions()
-  }
-
-  async getById(id: string): Promise<Transaction | null> {
-    const transactions = this.getTransactions()
-    return transactions.find((t) => t.id === id) || null
-  }
-
-  /**
-   * Validate that date is not in the future
-   */
-  private validateDate(dateString: string): string {
-    if (!dateString) {
-      return new Date().toISOString().split('T')[0]
-    }
-    const date = new Date(dateString)
-    const today = new Date()
-    today.setHours(23, 59, 59, 999) // End of today
-    if (date > today) {
-      // Return today's date if future date is provided
-      return new Date().toISOString().split('T')[0]
-    }
-    return dateString
-  }
-
-  async create(data: TransactionFormData): Promise<Transaction> {
-    const validatedDate = this.validateDate(data.date)
-    if (validatedDate !== data.date) {
-      console.warn(`Future date detected and corrected: ${data.date} -> ${validatedDate}`)
-    }
-    // Goals can only receive income transactions
-    if (data.goalId && data.type !== 'income') {
-      throw new Error('Goals can only receive income transactions')
-    }
-    const transactions = this.getTransactions()
-    const now = new Date().toISOString()
-    const transaction: Transaction = {
-      id: generateId(),
-      type: data.type,
-      amount: data.amount,
-      description: data.description,
-      category: data.category,
-      date: validatedDate,
-      pocketId: data.pocketId,
-      goalId: data.goalId,
-      referenceType: data.referenceType,
-      referenceId: data.referenceId,
-      createdAt: now,
-      updatedAt: now,
-    }
-    transactions.push(transaction)
-    this.saveTransactions(transactions)
-    return transaction
-  }
-
-  async createTransfer(fromPocketId: string, toPocketId: string, amount: number): Promise<Transaction> {
-    if (amount <= 0) throw new Error('Transfer amount must be greater than 0')
-    if (fromPocketId === toPocketId) throw new Error('Source and target pocket must differ')
-    const transactions = this.getTransactions()
-    const now = new Date().toISOString()
-    const today = new Date().toISOString().split('T')[0]
-    const tx: Transaction = {
-      id: generateId(),
-      type: 'transfer',
-      amount,
-      description: `Transfer to pocket`,
-      category: '',
-      date: today,
-      pocketId: fromPocketId,
-      transferToPocketId: toPocketId,
-      createdAt: now,
-      updatedAt: now,
-    }
-    transactions.push(tx)
-    this.saveTransactions(transactions)
-    return tx
-  }
-
-  async createTransferToGoal(fromPocketId: string, toGoalId: string, amount: number): Promise<Transaction> {
-    if (amount <= 0) throw new Error('Transfer amount must be greater than 0')
-    const transactions = this.getTransactions()
-    const now = new Date().toISOString()
-    const today = new Date().toISOString().split('T')[0]
-    const tx: Transaction = {
-      id: generateId(),
-      type: 'transfer',
-      amount,
-      description: `Allocation to goal`,
-      category: '',
-      date: today,
-      pocketId: fromPocketId,
-      transferToGoalId: toGoalId,
-      createdAt: now,
-      updatedAt: now,
-    }
-    transactions.push(tx)
-    this.saveTransactions(transactions)
-    return tx
-  }
-
-  async createWithdrawalFromGoal(fromGoalId: string, toPocketId: string, amount: number): Promise<Transaction> {
-    if (amount <= 0) throw new Error('Withdrawal amount must be greater than 0')
-    const transactions = this.getTransactions()
-    // Check current goal balance
-    let goalBalance = 0
-    for (const tx of transactions) {
-      if (tx.type === 'income' && tx.goalId === fromGoalId) {
-        goalBalance += tx.amount
-      }
-      if (tx.type === 'transfer' && tx.transferToGoalId === fromGoalId) {
-        goalBalance += tx.amount
-      }
-      if (tx.type === 'transfer' && tx.goalId === fromGoalId && tx.transferToPocketId) {
-        goalBalance -= tx.amount
-      }
-    }
-    if (amount > goalBalance) {
-      throw new Error('Withdrawal amount exceeds goal balance')
-    }
-    const now = new Date().toISOString()
-    const today = new Date().toISOString().split('T')[0]
-    const tx: Transaction = {
-      id: generateId(),
-      type: 'transfer',
-      amount,
-      description: `Withdrawal from goal`,
-      category: '',
-      date: today,
-      pocketId: toPocketId,
-      goalId: fromGoalId,
-      transferToPocketId: toPocketId,
-      createdAt: now,
-      updatedAt: now,
-    }
-    transactions.push(tx)
-    this.saveTransactions(transactions)
-    return tx
-  }
-
-  async update(id: string, data: Partial<TransactionFormData>): Promise<Transaction> {
-    const transactions = this.getTransactions()
-    const index = transactions.findIndex((t) => t.id === id)
-    if (index === -1) {
-      throw new Error(`Transaksi dengan id ${id} tidak ditemukan`)
-    }
-    const existing = transactions[index]!
-
-    // Validate and fix date if provided
-    const dateToUse = data.date ?? existing.date
-    const validatedDate = this.validateDate(dateToUse)
-    if (validatedDate !== dateToUse) {
-      console.warn(`Future date detected and corrected: ${dateToUse} -> ${validatedDate}`)
-    }
-
-    const updated: Transaction = {
-      id: existing.id,
-      type: (data.type ?? existing.type) as Transaction['type'],
-      amount: data.amount ?? existing.amount,
-      description: data.description ?? existing.description,
-      category: data.category ?? existing.category,
-      date: validatedDate,
-      pocketId: data.pocketId ?? existing.pocketId,
-      transferToPocketId: existing.transferToPocketId,
-      goalId: data.goalId ?? existing.goalId,
-      transferToGoalId: existing.transferToGoalId,
-      referenceType: data.referenceType ?? existing.referenceType,
-      referenceId: data.referenceId ?? existing.referenceId,
-      createdAt: existing.createdAt,
-      updatedAt: new Date().toISOString(),
-    }
-    transactions[index] = updated
-    this.saveTransactions(transactions)
-    return updated
-  }
-
-  async delete(id: string): Promise<void> {
-    const transactions = this.getTransactions()
-    const filtered = transactions.filter((t) => t.id !== id)
-    this.saveTransactions(filtered)
-  }
-
-  /**
-   * When deleting a pocket, preserve balances that were transferred out:
-   * - Transfer FROM deleted pocket TO another: convert to income in target pocket so balance stays.
-   * - Transfer TO deleted pocket FROM another: convert to expense in source pocket (revert), then remove.
-   * - Other transactions in this pocket: remove.
-   */
-  async deleteByPocketId(pocketId: string): Promise<void> {
-    const transactions = this.getTransactions()
-    const idsToRemove = new Set<string>()
-    const toAdd: Transaction[] = []
-    const now = new Date().toISOString()
-    const deletedPocketName = getPocketById(pocketId)?.name ?? 'Pocket'
-
-    for (const t of transactions) {
-      if (t.pocketId === pocketId) {
-        if (t.type === 'transfer' && t.transferToPocketId && t.transferToPocketId !== pocketId) {
-          toAdd.push({
-            id: generateId(),
-            type: 'income',
-            amount: t.amount,
-            description: `${DESC_PREFIX_TRANSFER_FROM_DELETED}${deletedPocketName}`,
-            category: '',
-            date: t.date,
-            pocketId: t.transferToPocketId,
-            createdAt: now,
-            updatedAt: now,
-          })
-        }
-        idsToRemove.add(t.id)
-      } else if (t.transferToPocketId === pocketId) {
-        toAdd.push({
-          id: generateId(),
-          type: 'expense',
-          amount: t.amount,
-          description: `${DESC_PREFIX_TRANSFER_REVERTED_DELETED}${deletedPocketName}`,
-          category: '',
-          date: t.date,
-          pocketId: t.pocketId,
-          createdAt: now,
-          updatedAt: now,
+  createBatch(items: TransactionFormData[], options?: { checkDuplicates: boolean }) {
+    return changeLedger((rows) => {
+      const entries = items.map((data) => {
+        if (data.type === 'transfer') throw new Error('Gunakan alur transfer.')
+        const {
+          type,
+          amount,
+          description,
+          category,
+          date,
+          pocketId,
+          goalId,
+          referenceId,
+          referenceType,
+        } = data
+        return newEntry({
+          type,
+          amount,
+          description,
+          category,
+          date,
+          pocketId,
+          goalId,
+          referenceId,
+          referenceType,
         })
-        idsToRemove.add(t.id)
+      })
+      if (options?.checkDuplicates) checkDuplicates(rows, entries)
+      rows.push(...entries)
+      return entries
+    })
+  },
+  async create(data: TransactionFormData) {
+    return (await this.createBatch([data]))[0]!
+  },
+
+  createTransfer(pocketId: string, transferToPocketId: string, amount: number) {
+    return transfer({ pocketId, transferToPocketId, amount, description: 'Transfer to pocket' })
+  },
+  createTransferToGoal(pocketId: string, transferToGoalId: string, amount: number) {
+    return transfer({ pocketId, transferToGoalId, amount, description: 'Allocation to goal' })
+  },
+  createWithdrawalFromGoal(goalId: string, pocketId: string, amount: number) {
+    return transfer({
+      pocketId,
+      goalId,
+      transferToPocketId: pocketId,
+      amount,
+      description: 'Withdrawal from goal',
+    })
+  },
+
+  update(id: string, data: Partial<TransactionFormData>, expectedUpdatedAt?: string) {
+    return changeLedger((rows) => {
+      const index = rows.findIndex((t) => t.id === id)
+      const old = rows[index]
+      if (!old) throw new Error('Transaksi tidak ditemukan.')
+      if (expectedUpdatedAt !== undefined && old.updatedAt !== expectedUpdatedAt)
+        throw new Error('STALE_ENTRY')
+      if (old.type === 'transfer' || data.type === 'transfer')
+        throw new Error('Transfer tidak dapat diedit.')
+      const updated = {
+        ...old,
+        ...data,
+        id,
+        goalId: old.goalId,
+        referenceType: old.referenceType,
+        referenceId: old.referenceId,
+        updatedAt: new Date().toISOString(),
       }
-    }
+      updated.categoryId = categoryId(updated.category)
+      validateEntry(updated)
+      if (
+        old.referenceType === 'split' &&
+        (old.amount !== updated.amount ||
+          old.pocketId !== updated.pocketId ||
+          updated.type !== 'expense')
+      ) {
+        throw new Error('Edit nominal atau kantong melalui riwayat patungan.')
+      }
+      rows[index] = updated
+      return updated
+    })
+  },
 
-    const filtered = transactions.filter((t) => !idsToRemove.has(t.id))
-    this.saveTransactions([...filtered, ...toAdd])
-  }
+  delete(id: string) {
+    return changeLedger((rows, related) => {
+      const index = rows.findIndex((t) => t.id === id)
+      const item = rows[index]
+      if (!item) return
+      const goalId = item.goalId ?? item.transferToGoalId
+      if (goalId && readList<Goal>(keys.goals).some((g) => g.id === goalId && g.archivedAt)) {
+        throw new Error('Riwayat target yang diarsipkan tidak dapat dihapus.')
+      }
+      if (item.referenceType === 'split') {
+        const splits = readList<Split>(keys.splits)
+        related[keys.splits] = JSON.stringify(
+          splits.filter((s) => s.expense_id !== id || s.id !== item.referenceId),
+        )
+      }
+      rows.splice(index, 1)
+    })
+  },
 
-  async getByFilters(filters: TransactionFilters): Promise<Transaction[]> {
-    let transactions = this.getTransactions()
+  deleteByPocketId(id: string) {
+    return changeLedger((rows, related) => {
+      const pockets = readList<Pocket>(keys.pockets)
+      const pocket = pockets.find((p) => p.id === id)
+      if (!pocket || id === MAIN_POCKET_ID || pocket.type === 'main')
+        throw new Error('Kantong tidak dapat dihapus.')
+      if (
+        readList<RecurringTransaction>(keys.recurring).some((r) => r.pocket_id === id) ||
+        readList<Split>(keys.splits).some((s) => s.pocket_id === id) ||
+        rows.some((t) => t.pocketId === id && (t.goalId || t.transferToGoalId))
+      ) {
+        throw new Error('Kantong masih terkait dengan target, patungan, atau jadwal rutin.')
+      }
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const t = rows[i]!
+        if (t.pocketId !== id && t.transferToPocketId !== id) continue
+        if (t.type !== 'transfer' || !t.transferToPocketId) {
+          rows.splice(i, 1)
+          continue
+        }
+        const outgoing = t.pocketId === id
+        rows[i] = {
+          ...t,
+          type: outgoing ? 'income' : 'expense',
+          description:
+            (outgoing ? DESC_PREFIX_TRANSFER_FROM_DELETED : DESC_PREFIX_TRANSFER_REVERTED_DELETED) +
+            pocket.name,
+          pocketId: outgoing ? t.transferToPocketId : t.pocketId,
+          transferToPocketId: undefined,
+        }
+      }
+      related[keys.pockets] = JSON.stringify(pockets.filter((p) => p.id !== id))
+    })
+  },
 
-    if (filters.type) {
-      transactions = transactions.filter((t) => t.type === filters.type)
-    }
-
-    if (filters.category) {
-      transactions = transactions.filter((t) => t.category === filters.category)
-    }
-
-    if (filters.startDate) {
-      transactions = transactions.filter((t) => t.date >= filters.startDate!)
-    }
-
-    if (filters.endDate) {
-      transactions = transactions.filter((t) => t.date <= filters.endDate!)
-    }
-
-    if (filters.pocketId) {
-      transactions = transactions.filter((t) => t.pocketId === filters.pocketId || t.transferToPocketId === filters.pocketId)
-    }
-
-    return transactions
-  }
+  async getByFilters(filters: TransactionFilters) {
+    return readTransactions().filter(
+      (t) =>
+        (!filters.type || t.type === filters.type) &&
+        (!filters.category || t.category === filters.category) &&
+        (!filters.startDate || t.date >= filters.startDate) &&
+        (!filters.endDate || t.date <= filters.endDate) &&
+        (!filters.pocketId ||
+          t.pocketId === filters.pocketId ||
+          t.transferToPocketId === filters.pocketId),
+    )
+  },
 }
 
-/**
- * Compute balance per pocket from transactions (income - expense, transfer out/in).
- * Income allocated to a goal (goalId) does not affect pocket balance.
- * Transfer to goal subtracts from source pocket; withdrawal from goal adds to pocket.
- */
+export type ITransactionService = typeof transactionService
 export function computePocketBalances(transactions: Transaction[]): Record<string, number> {
-  const bal: Record<string, number> = {}
+  const bal: Record<string, number> = Object.create(null)
   for (const t of transactions) {
+    if (t.goalOnly) continue
     if (t.type === 'income') {
       if (!t.goalId) bal[t.pocketId] = (bal[t.pocketId] ?? 0) + t.amount
     } else if (t.type === 'expense') {
@@ -349,60 +337,3 @@ export function computePocketBalances(transactions: Transaction[]): Record<strin
   }
   return bal
 }
-
-/**
- * Export singleton instance
- * To switch to API: replace this with ApiTransactionService
- */
-export const transactionService: ITransactionService = new LocalStorageTransactionService()
-
-/**
- * Example API Service (commented out - ready to use when needed)
- *
- * class ApiTransactionService implements ITransactionService {
- *   private baseUrl = 'https://api.example.com/transactions'
- *
- *   async getAll(): Promise<Transaction[]> {
- *     const response = await fetch(this.baseUrl)
- *     return response.json()
- *   }
- *
- *   async getById(id: string): Promise<Transaction | null> {
- *     const response = await fetch(`${this.baseUrl}/${id}`)
- *     return response.json()
- *   }
- *
- *   async create(data: TransactionFormData): Promise<Transaction> {
- *     const response = await fetch(this.baseUrl, {
- *       method: 'POST',
- *       headers: { 'Content-Type': 'application/json' },
- *       body: JSON.stringify(data),
- *     })
- *     return response.json()
- *   }
- *
- *   async update(id: string, data: Partial<TransactionFormData>): Promise<Transaction> {
- *     const response = await fetch(`${this.baseUrl}/${id}`, {
- *       method: 'PATCH',
- *       headers: { 'Content-Type': 'application/json' },
- *       body: JSON.stringify(data),
- *     })
- *     return response.json()
- *   }
- *
- *   async delete(id: string): Promise<void> {
- *     await fetch(`${this.baseUrl}/${id}`, { method: 'DELETE' })
- *   }
- *
- *   async getByFilters(filters: TransactionFilters): Promise<Transaction[]> {
- *     const params = new URLSearchParams()
- *     if (filters.type) params.append('type', filters.type)
- *     if (filters.category) params.append('category', filters.category)
- *     if (filters.startDate) params.append('startDate', filters.startDate)
- *     if (filters.endDate) params.append('endDate', filters.endDate)
- *     const response = await fetch(`${this.baseUrl}?${params}`)
- *     return response.json()
- *   }
- * }
- */
-

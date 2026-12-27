@@ -37,3 +37,17 @@ coverage
 
 # Vitest
 __screenshots__/
+.vercel
+
+# Local history, deployment metadata, and private credentials
+.Rhistory
+.env.*
+!.env.example
+supabase/.temp/
+supabase/.branches/
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.backup

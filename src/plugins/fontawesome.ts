@@ -3,6 +3,16 @@ import { library } from '@fortawesome/fontawesome-svg-core'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import {
   faWebAwesome,
+  faArrowLeft,
+  faArrowRotateRight,
+  faCircleXmark,
+  faClockRotateLeft,
+  faGear,
+  faMoneyBillWave,
+  faPencil,
+  faCirclePlus,
+  faRightFromBracket,
+  faShieldHalved,
   faBellSlash,
   faCopy,
   faSpinner,
@@ -87,6 +97,16 @@ import { faVuejs, faWhatsapp } from '@fortawesome/free-brands-svg-icons'
 
 const icons = [
   faWebAwesome,
+  faArrowLeft,
+  faArrowRotateRight,
+  faCircleXmark,
+  faClockRotateLeft,
+  faGear,
+  faMoneyBillWave,
+  faPencil,
+  faCirclePlus,
+  faRightFromBracket,
+  faShieldHalved,
   faBellSlash,
   faCircleInfo,
   faCopy,

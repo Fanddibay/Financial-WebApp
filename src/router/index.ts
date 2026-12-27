@@ -1,5 +1,4 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
-import { supabase } from '@/services/supabase'
 import { isAdminUser } from '@/utils/adminAuth'
 
 const router = createRouter({
@@ -144,7 +143,7 @@ router.beforeEach(async (to: RouteLocationNormalized, from, next) => {
   }
 
   try {
-    // Get current session from Supabase
+    const { supabase } = await import('@/services/supabase')
     const { data: { session }, error: sessionError } = await supabase.auth.getSession()
 
     if (sessionError) {

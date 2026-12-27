@@ -1,4 +1,4 @@
-import { ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { syncLocalStorageToCache } from '@/utils/pwaDataSync'
 
 interface BeforeInstallPromptEvent extends Event {
@@ -6,131 +6,66 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
 }
 
-/**
- * Composable for PWA install functionality
- * Handles the beforeinstallprompt event and provides install state
- */
-export function usePWAInstall() {
-  const deferredPrompt = ref<BeforeInstallPromptEvent | null>(null)
-  const isInstallable = ref(false)
-  const isInstalled = ref(false)
-  const isInstalling = ref(false)
+const deferredPrompt = shallowRef<BeforeInstallPromptEvent>()
+const isInstalled = ref(false)
+const isInstalling = ref(false)
+const isInstallable = computed(() => !isInstalled.value && !!deferredPrompt.value)
 
-  // Check if app is already installed
-  function checkIfInstalled() {
-    // Check if running in standalone mode (installed PWA)
-    if (window.matchMedia('(display-mode: standalone)').matches) {
-      isInstalled.value = true
-      isInstallable.value = false
-      return true
-    }
+// A browser can offer installation before the lazy-loaded profile page exists.
+export function listenForPWAInstall() {
+  const standalone = window.matchMedia('(display-mode: standalone)')
+  const inApp = () => standalone.matches || !!(navigator as Navigator & { standalone?: boolean }).standalone
+  isInstalled.value = inApp()
 
-    // Check for iOS standalone mode
-    if ((window.navigator as Navigator & { standalone?: boolean }).standalone === true) {
-      isInstalled.value = true
-      isInstallable.value = false
-      return true
-    }
-
-    return false
-  }
-
-  function handleBeforeInstallPrompt(e: Event) {
-    // Prevent the default browser install prompt
-    e.preventDefault()
-    // Sync data to cache now so when user installs/add-to-home, PWA gets latest data
-    syncLocalStorageToCache()
-    // Store the event for later use
-    deferredPrompt.value = e as BeforeInstallPromptEvent
-    isInstallable.value = true
-  }
-
-  async function install() {
-    if (!deferredPrompt.value) {
-      return false
-    }
-
-    try {
-      isInstalling.value = true
-      // Sync data to cache immediately before install so the installed PWA has current data
-      await syncLocalStorageToCache()
-
-      // Show the install prompt
-      await deferredPrompt.value.prompt()
-
-      // Wait for the user to respond
-      const choiceResult = await deferredPrompt.value.userChoice
-
-      if (choiceResult.outcome === 'accepted') {
-        // User accepted the install prompt
-        isInstalled.value = true
-        isInstallable.value = false
-        deferredPrompt.value = null
-        return true
-      } else {
-        // User dismissed the install prompt
-        return false
-      }
-    } catch (error) {
-      console.error('Error during PWA installation:', error)
-      return false
-    } finally {
-      isInstalling.value = false
-    }
-  }
-
-  function handleAppInstalled() {
-    // App was installed
+  function installed() {
     isInstalled.value = true
-    isInstallable.value = false
-    deferredPrompt.value = null
+    deferredPrompt.value = undefined
   }
 
-  let checkInterval: ReturnType<typeof setInterval> | null = null
+  function capture(event: Event) {
+    if (inApp()) return
+    event.preventDefault()
+    isInstalled.value = false
+    deferredPrompt.value = event as BeforeInstallPromptEvent
+    void syncLocalStorageToCache()
+  }
 
-  onMounted(() => {
-    // Check if already installed
-    checkIfInstalled()
+  function checkDisplayMode() {
+    if (inApp()) installed()
+  }
 
-    // Listen for the beforeinstallprompt event
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt)
-    
-    // Listen for app installed event
-    window.addEventListener('appinstalled', handleAppInstalled)
-
-    // Debug: Log installability status
-    console.log('PWA Install Status:', {
-      isInstallable: isInstallable.value,
-      isInstalled: isInstalled.value,
-      userAgent: navigator.userAgent,
-    })
-
-    // Check if browser supports PWA installation
-    if ('serviceWorker' in navigator) {
-      console.log('Service Worker supported')
-    }
-
-    // Re-check periodically (in case user installs via browser menu)
-    checkInterval = setInterval(() => {
-      if (!isInstalled.value) {
-        checkIfInstalled()
-      }
-    }, 1000)
-  })
-
-  onUnmounted(() => {
-    window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt)
-    window.removeEventListener('appinstalled', handleAppInstalled)
-    if (checkInterval) {
-      clearInterval(checkInterval)
-    }
-  })
-
-  return {
-    isInstallable,
-    isInstalled,
-    isInstalling,
-    install,
+  window.addEventListener('beforeinstallprompt', capture)
+  window.addEventListener('appinstalled', installed)
+  standalone.addEventListener('change', checkDisplayMode)
+  return () => {
+    window.removeEventListener('beforeinstallprompt', capture)
+    window.removeEventListener('appinstalled', installed)
+    standalone.removeEventListener('change', checkDisplayMode)
+    deferredPrompt.value = undefined
   }
 }
 
+async function install() {
+  const prompt = deferredPrompt.value
+  if (!prompt || isInstalling.value) return false
+  isInstalling.value = true
+  try {
+    // Prompt within the click gesture. Each browser event is single-use.
+    void syncLocalStorageToCache()
+    await prompt.prompt()
+    const choice = await prompt.userChoice
+    return choice.outcome === 'accepted'
+  } catch {
+    return false
+  } finally {
+    if (deferredPrompt.value === prompt) deferredPrompt.value = undefined
+    isInstalling.value = false
+  }
+}
+
+export function usePWAInstall() {
+  const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  const instructions = apple ? 'ios' : /Android/i.test(navigator.userAgent) ? 'android' : 'desktop'
+  return { isInstallable, isInstalled, isInstalling, install, instructions }
+}

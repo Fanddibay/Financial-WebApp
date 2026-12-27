@@ -65,7 +65,7 @@ const summaryText = computed(() => {
 })
 
 function formatTxDate(dateStr: string) {
-  return new Date(dateStr).toLocaleDateString(locale.value === 'id' ? 'id-ID' : 'en-US', {
+  return new Date(dateStr.slice(0,10)+'T00:00:00').toLocaleDateString(locale.value === 'id' ? 'id-ID' : 'en-US', {
     weekday: 'short',
     day: 'numeric',
     month: 'short',

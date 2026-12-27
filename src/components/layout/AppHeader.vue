@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import { Crown, ShoppingCart, UserRound } from '@lucide/vue'
 import { usePaymentModalStore } from '@/stores/paymentModal'
 import { useProfileStore } from '@/stores/profile'
 import { useTokenStore } from '@/stores/token'
+import ChatButton from '@/components/chat/ChatButton.vue'
+import NotificationHistorySheet from '@/components/notifications/NotificationHistorySheet.vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { useI18n } from 'vue-i18n'
@@ -14,7 +16,7 @@ const route = useRoute()
 const paymentModalStore = usePaymentModalStore()
 const profileStore = useProfileStore()
 const tokenStore = useTokenStore()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { greeting } = useGreeting()
 
 const showSubscribedPopup = ref(false)
@@ -32,7 +34,7 @@ const showGreeting = computed(() => {
 })
 
 const currentDate = computed(() => {
-  return new Date().toLocaleDateString('en-US', {
+  return new Date().toLocaleDateString(locale.value === 'id' ? 'id-ID' : 'en-GB', {
     weekday: 'long',
     year: 'numeric',
     month: 'long',
@@ -44,6 +46,7 @@ const displayName = computed(() => {
   return profileStore.profile.name || t('home.guest')
 })
 
+const initials = computed(() => displayName.value.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase())
 const avatarUrl = computed(() => profileStore.profile.avatar ?? '')
 
 function handleCrownClick() {
@@ -59,38 +62,35 @@ function handleGetSubscription() {
 
 <template>
   <header
-    class="sticky top-0 z-40 border-b border-slate-200 bg-white/95 px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-4 backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
-    <div class="mx-auto flex max-w-[430px] flex-col">
+    class="app-header">
+    <div class="frame mx-auto flex flex-col">
       <div class="flex items-center justify-between">
         <div class="flex min-w-0 flex-1 items-center gap-3">
-          <router-link to="/" class="flex items-center gap-2">
-            <div>
-              <img src="/src/assets/logo.svg" alt="Logo" class="w-24" />
+          <router-link to="/">
+            <div class="wordmark flex items-center gap-2">
+              <img src="/fanplanner.svg" alt="" width="35" height="35" />Fanplanner
             </div>
           </router-link>
         </div>
-        <div class="flex shrink-0 items-center gap-2">
-          <button type="button" :class="[
-            'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition active:scale-95',
-            tokenStore.isLicenseActive
-              ? 'bg-amber-100 text-amber-600 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50'
-              : 'bg-slate-100 text-slate-400 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-500 dark:hover:bg-slate-600',
-          ]" aria-label="Subscription" @click="handleCrownClick">
-            <font-awesome-icon :icon="['fas', 'crown']" class="h-5 w-5" />
+        <div class="header-tools flex shrink-0 items-center">
+          <ChatButton />
+          <NotificationHistorySheet />
+          <button type="button" class="header-control" :class="{ subscribed: tokenStore.isLicenseActive }"
+            :aria-label="t('nav.subscription')" :title="t('nav.subscription')" @click="handleCrownClick">
+            <Crown :size="19" />
           </button>
-          <div v-if="showGreeting" class="text-right">
+          <div v-if="showGreeting" class="sr-only" aria-hidden="true">
             <h5 class="text-xs font-medium text-slate-900 dark:text-slate-100">
               {{ greeting }}, <br> {{ displayName }}
             </h5>
             <p v-if="showDate" class="text-xs text-slate-500 dark:text-slate-400">{{ currentDate }}</p>
           </div>
-          <router-link to="/profile">
-            <button
-              class="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition hover:border-brand/40 hover:text-brand dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-              aria-label="Profile">
+          <router-link to="/profile" class="header-avatar" :aria-label="avatarUrl || displayName==='User' ? t('nav.profile') : t('nav.profile')+' · '+initials">
+            <span class="flex h-full w-full items-center justify-center">
               <img v-if="avatarUrl" :src="avatarUrl" alt="" class="h-full w-full object-cover" />
-              <font-awesome-icon v-else :icon="['fas', 'user-circle']" class="text-xl" />
-            </button>
+              <UserRound v-else-if="!displayName || displayName === 'User'" :size="20" />
+              <template v-else>{{ initials }}</template>
+            </span>
           </router-link>
         </div>
       </div>
@@ -114,8 +114,8 @@ function handleGetSubscription() {
     <p class="text-slate-600 dark:text-slate-300">{{ t('profile.notSubscribedPopupMessage') }}</p>
     <template #footer>
       <div class="flex flex-col gap-2">
-        <BaseButton class="w-full text-white" variant="teritary" @click="handleGetSubscription">
-          <font-awesome-icon :icon="['fas', 'shopping-cart']" class="mr-2" />
+        <BaseButton class="w-full" variant="teritary" @click="handleGetSubscription">
+          <ShoppingCart class="mr-2" :size="18" />
           {{ t('profile.getTokenCta') }}
         </BaseButton>
         <BaseButton variant="secondary" class="w-full" @click="showNotSubscribedPopup = false">

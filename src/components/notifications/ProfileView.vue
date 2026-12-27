@@ -29,7 +29,7 @@ const themeStore = useThemeStore()
 const transactionStore = useTransactionStore()
 const pocketStore = usePocketStore()
 const tokenStore = useTokenStore()
-const { isInstallable, isInstalled, isInstalling, install } = usePWAInstall()
+const { isInstallable, isInstalled, isInstalling, install, instructions } = usePWAInstall()
 const { t, locale } = useI18n()
 
 const isEditing = ref(false)
@@ -266,7 +266,7 @@ const showAvatarPicker = ref(false)
 async function handleInstall() {
     const success = await install()
     if (success) {
-        showNotification('success', t('pwa.successTitle'))
+        showNotification('success', t(isInstalled.value ? 'pwa.installed' : 'pwa.accepted'))
     }
 }
 
@@ -784,17 +784,17 @@ function handleLanguageChange(newLocale: 'id' | 'en') {
                                 class="text-blue-600 dark:text-blue-400 mt-0.5 flex-shrink-0" />
                             <div class="flex-1">
                                 <p class="font-semibold text-blue-900 dark:text-blue-100 mb-1">
-                                    {{ t('pwa.manualTitle') }}
+                                    {{ t(`pwa.${instructions}.manualTitle`) }}
                                 </p>
                                 <ol
                                     class="text-sm text-blue-800 dark:text-blue-300 space-y-1.5 list-decimal list-inside">
-                                    <li>{{ t('pwa.manualStep1') }}</li>
-                                    <li>{{ t('pwa.manualStep2') }}</li>
-                                    <li>{{ t('pwa.manualStep3') }}</li>
-                                    <li>{{ t('pwa.manualStep4') }}</li>
+                                    <li>{{ t(`pwa.${instructions}.manualStep1`) }}</li>
+                                    <li>{{ t(`pwa.${instructions}.manualStep2`) }}</li>
+                                    <li>{{ t(`pwa.${instructions}.manualStep3`) }}</li>
+                                    <li>{{ t(`pwa.${instructions}.manualStep4`) }}</li>
                                 </ol>
                                 <p class="text-xs text-blue-700 dark:text-blue-400 mt-2">
-                                    {{ t('pwa.manualNote') }}
+                                    {{ t(`pwa.${instructions}.manualNote`) }}
                                 </p>
                             </div>
                         </div>
@@ -810,10 +810,10 @@ function handleLanguageChange(newLocale: 'id' | 'en') {
                             </div>
                             <div class="flex-1">
                                 <p class="font-semibold text-green-900 dark:text-green-100 mb-0.5">
-                                    {{ t('pwa.successTitle') }}
+                                    {{ t('pwa.onlineFeatures') }}
                                 </p>
                                 <p class="text-sm text-green-700 dark:text-green-300">
-                                    {{ t('pwa.successDesc') }}
+                                    {{ t('pwa.onlineDesc') }}
                                 </p>
                             </div>
                         </div>

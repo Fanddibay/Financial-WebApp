@@ -1,6 +1,7 @@
-import fanplannerLogoUrl from '@/assets/logo-picture-ava.png'
 import type { Split } from '@/types/split'
 import { formatIDR } from '@/utils/currency'
+
+const fanplannerLogoUrl = '/fanplanner-192.png'
 
 function getSplitAmounts(split: Split) {
   const subtotal = split.subtotal ?? split.total_bill
@@ -26,15 +27,15 @@ function drawRow(
   xLeft: number,
   xRight: number,
   y: number,
-  leftColor = '#64748b',
-  rightColor = '#1e293b',
+  leftColor = '#6f6054',
+  rightColor = '#302016',
   leftBold = false,
   rightBold = false,
 ) {
   ctx.textAlign = 'left'
   ctx.fillStyle = leftColor
   ctx.font = `${leftBold ? 'bold ' : ''}13px system-ui, -apple-system, sans-serif`
-  ctx.fillText(leftText, xLeft, y)
+  ctx.fillText(leftText, xLeft, y, xRight - xLeft - ctx.measureText(rightText).width - 20)
 
   ctx.textAlign = 'right'
   ctx.fillStyle = rightColor
@@ -48,29 +49,31 @@ function drawRow(
  * Generate a summary image from a Split for sharing.
  * Adds Fanplanner logo in footer branding.
  */
-export async function generateSplitSummaryImage(split: Split): Promise<Blob> {
+export async function generateSplitSummaryImage(split: Split, locale = 'id'): Promise<Blob> {
+  const id = locale === 'id'
   const width = 400
   const padding = 24
   const lineHeight = 22
   const participantRows = split.participants.length
 
   // Dynamic height to avoid clipping when participants are many.
-  const estimatedHeight = Math.max(520, 360 + participantRows * 28 + 90)
+  const estimatedHeight = 370 + participantRows * 26 + (split.discount ? 22 : 0)
 
   const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = estimatedHeight
+  canvas.width = width * 2
+  canvas.height = estimatedHeight * 2
 
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Could not get canvas context')
 
-  const bg = '#ffffff'
-  const textDark = '#1e293b'
-  const textMuted = '#64748b'
-  const accent = '#42b883'
-  const border = '#e2e8f0'
+  ctx.scale(2, 2)
+  const bg = '#fffaf4'
+  const textDark = '#302016'
+  const textMuted = '#6f6054'
+  const accent = '#79553c'
+  const border = '#dac9b8'
 
-  let y = padding
+  let y = padding + 10
   const { subtotal, taxAmount, serviceAmount, finalTotal } = getSplitAmounts(split)
 
   ctx.fillStyle = bg
@@ -79,13 +82,13 @@ export async function generateSplitSummaryImage(split: Split): Promise<Blob> {
   // Header
   ctx.fillStyle = textDark
   ctx.font = 'bold 18px system-ui, -apple-system, sans-serif'
-  const placeName = split.place_name || 'Patungan'
-  ctx.fillText(placeName, padding, y)
+  const placeName = split.place_name || (id ? 'Patungan' : 'Split bill')
+  ctx.fillText(placeName, padding, y, width - 2 * padding)
   y += lineHeight + 4
 
   ctx.fillStyle = textMuted
   ctx.font = '13px system-ui, -apple-system, sans-serif'
-  const dateStr = new Date(split.created_at).toLocaleDateString('id-ID', {
+  const dateStr = new Date(split.created_at).toLocaleDateString(id ? 'id-ID' : 'en-GB', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
@@ -105,11 +108,47 @@ export async function generateSplitSummaryImage(split: Split): Promise<Blob> {
   // Financial breakdown
   drawRow(ctx, 'Subtotal', formatIDR(subtotal), padding, width - padding, y)
   y += lineHeight
-  drawRow(ctx, `PPN (${split.tax_percent}%)`, formatIDR(taxAmount), padding, width - padding, y)
+  drawRow(
+    ctx,
+    (id ? 'PPN' : 'Tax') + ` (${split.tax_percent}%)`,
+    formatIDR(taxAmount),
+    padding,
+    width - padding,
+    y,
+  )
   y += lineHeight
-  drawRow(ctx, `Service (${split.service_percent}%)`, formatIDR(serviceAmount), padding, width - padding, y)
+  drawRow(
+    ctx,
+    (id ? 'Layanan' : 'Service') + ` (${split.service_percent}%)`,
+    formatIDR(serviceAmount),
+    padding,
+    width - padding,
+    y,
+  )
   y += lineHeight
-  drawRow(ctx, 'Total', formatIDR(finalTotal), padding, width - padding, y, textDark, accent, true, true)
+  if (split.discount) {
+    drawRow(
+      ctx,
+      id ? 'Diskon' : 'Discount',
+      formatIDR(-split.discount),
+      padding,
+      width - padding,
+      y,
+    )
+    y += lineHeight
+  }
+  drawRow(
+    ctx,
+    'Total',
+    formatIDR(finalTotal),
+    padding,
+    width - padding,
+    y,
+    textDark,
+    accent,
+    true,
+    true,
+  )
   y += lineHeight + 12
 
   ctx.strokeStyle = border
@@ -123,7 +162,7 @@ export async function generateSplitSummaryImage(split: Split): Promise<Blob> {
   ctx.fillStyle = textDark
   ctx.font = '14px system-ui, -apple-system, sans-serif'
   for (const person of split.participants) {
-    const label = person.isMe ? `${person.name} (Kamu)` : person.name
+    const label = person.isMe ? (id ? 'Aku' : 'Me') : person.name
     drawRow(
       ctx,
       label,
@@ -149,7 +188,7 @@ export async function generateSplitSummaryImage(split: Split): Promise<Blob> {
 
   drawRow(
     ctx,
-    'Kamu duluan ya 👀',
+    id ? 'Bagianku' : 'My share',
     formatIDR(split.my_portion),
     padding,
     width - padding,
@@ -161,7 +200,7 @@ export async function generateSplitSummaryImage(split: Split): Promise<Blob> {
   )
 
   // Footer brand block
-  const footerY = canvas.height - padding - 24
+  const footerY = estimatedHeight - padding - 24
   const logoSize = 16
   const gap = 6
 

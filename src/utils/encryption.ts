@@ -11,10 +11,7 @@ const SALT_LENGTH = 16
 /**
  * Derives a cryptographic key from a passphrase using PBKDF2
  */
-async function deriveKey(
-  passphrase: string,
-  salt: Uint8Array,
-): Promise<CryptoKey> {
+async function deriveKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
   const encoder = new TextEncoder()
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
@@ -42,10 +39,7 @@ async function deriveKey(
  * Encrypts data using AES-GCM with a passphrase
  * Returns base64-encoded string containing salt, IV, and encrypted data
  */
-export async function encryptData(
-  data: string,
-  passphrase: string,
-): Promise<string> {
+export async function encryptData(data: string, passphrase: string): Promise<string> {
   if (!passphrase || passphrase.length < 4) {
     throw new Error('Passphrase harus minimal 4 karakter')
   }
@@ -71,15 +65,17 @@ export async function encryptData(
     )
 
     // Combine salt, IV, and encrypted data
-    const combined = new Uint8Array(
-      salt.length + iv.length + encrypted.byteLength,
-    )
+    const combined = new Uint8Array(salt.length + iv.length + encrypted.byteLength)
     combined.set(salt, 0)
     combined.set(iv, salt.length)
     combined.set(new Uint8Array(encrypted), salt.length + iv.length)
 
     // Convert to base64 for storage
-    return btoa(String.fromCharCode(...combined))
+    const parts: string[] = []
+    for (let offset = 0; offset < combined.length; offset += 8192) {
+      parts.push(String.fromCharCode(...combined.subarray(offset, offset + 8192)))
+    }
+    return btoa(parts.join(''))
   } catch (error) {
     throw new Error(
       `Enkripsi gagal: ${error instanceof Error ? error.message : 'Error tidak diketahui'}`,
@@ -91,20 +87,14 @@ export async function encryptData(
  * Decrypts data using AES-GCM with a passphrase
  * Expects base64-encoded string containing salt, IV, and encrypted data
  */
-export async function decryptData(
-  encryptedData: string,
-  passphrase: string,
-): Promise<string> {
+export async function decryptData(encryptedData: string, passphrase: string): Promise<string> {
   if (!passphrase || passphrase.length < 4) {
     throw new Error('Passphrase harus minimal 4 karakter')
   }
 
   try {
     // Decode from base64
-    const combined = Uint8Array.from(
-      atob(encryptedData),
-      (c) => c.charCodeAt(0),
-    )
+    const combined = Uint8Array.from(atob(encryptedData), (c) => c.charCodeAt(0))
 
     // Extract salt, IV, and encrypted data
     const salt = combined.slice(0, SALT_LENGTH)
@@ -133,4 +123,3 @@ export async function decryptData(
     throw new Error('DECRYPT_FAILED')
   }
 }
-

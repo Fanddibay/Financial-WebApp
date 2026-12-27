@@ -1,6 +1,7 @@
 export type GoalType = 'saving' | 'investment'
 
 export interface Goal {
+  archivedAt?: string
   id: string
   name: string
   icon: string

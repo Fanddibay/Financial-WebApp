@@ -6,10 +6,13 @@ export interface Transaction {
   amount: number
   description: string
   category: string
+  categoryId?: string
   date: string
   createdAt: string
   updatedAt: string
   pocketId: string
+  /** Shared goal history has no cash leg on the receiving device. */
+  goalOnly?: boolean
   /** Set only when type === 'transfer': target pocket for internal transfer */
   transferToPocketId?: string
   /** Set when transaction is for a Goal (income only) */
@@ -26,6 +29,7 @@ export interface TransactionFormData {
   amount: number
   description: string
   category: string
+  categoryId?: string
   date: string
   pocketId: string
   /** Set when transaction is for a Goal (income only) */

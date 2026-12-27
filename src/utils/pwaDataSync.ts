@@ -1,10 +1,9 @@
+import { keys, commitStorage, withLedgerLock } from '@/services/storage'
 /**
  * PWA Data Sync: localStorage <-> Cache Storage
  *
- * On iOS, localStorage is NOT shared between Safari and the installed PWA (standalone).
- * Cache Storage IS shared. So we:
- * - In browser (Safari): periodically write localStorage → Cache
- * - In standalone (PWA): on load, read Cache → localStorage (so data + license "move" with install)
+ * Best effort only. Some browsers isolate the installed app's cache.
+ * A shared cache can populate an empty install, never replace an existing ledger.
  */
 
 const CACHE_NAME = 'fanplanner-data-sync'
@@ -12,7 +11,6 @@ const SYNC_URL = '/__fanplanner_sync__'
 const SYNC_META_KEY = '__fanplanner_sync_ts__'
 
 /** Keys we sync (data + license + preferences). Include known keys and prefixes for dynamic ones. */
-const SYNC_KEY_PREFIXES = ['financial_tracker_', 'fanplanner_', 'financial-insight-']
 const SYNC_KEYS_EXACT = [
   'financial_tracker_transactions',
   'financial_tracker_pockets',
@@ -31,44 +29,24 @@ const SYNC_KEYS_EXACT = [
   'fanplanner_notification_pending_period',
   'financial-insight-dismissed',
 ]
-// Dynamic keys: fanplanner_last_notified_* (we'll copy by prefix)
-const OPENAI_KEY = 'openai_api_key'
-
-function getAllSyncableEntries(): Record<string, string> {
-  const out: Record<string, string> = {}
-  try {
-    const exactSet = new Set(SYNC_KEYS_EXACT)
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i)
-      if (!key) continue
-      if (exactSet.has(key)) {
-        const v = localStorage.getItem(key)
-        if (v != null) out[key] = v
-        continue
-      }
-      if (SYNC_KEY_PREFIXES.some((p) => key.startsWith(p))) {
-        const v = localStorage.getItem(key)
-        if (v != null) out[key] = v
-      }
-      if (key === OPENAI_KEY) {
-        const v = localStorage.getItem(key)
-        if (v != null) out[key] = v
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return out
+function allowed(key: string) {
+  return (
+    SYNC_KEYS_EXACT.includes(key) ||
+    key === keys.splits ||
+    key === keys.recurring ||
+    key.startsWith('fanplanner_last_notified_')
+  )
 }
 
-function applyToLocalStorage(entries: Record<string, string>): void {
-  try {
-    for (const [key, value] of Object.entries(entries)) {
-      localStorage.setItem(key, value)
-    }
-  } catch {
-    // ignore
+function getAllSyncableEntries(): Record<string, string> {
+  const entries: Record<string, string> = {}
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)
+    if (!key || !allowed(key)) continue
+    const value = localStorage.getItem(key)
+    if (value !== null) entries[key] = value
   }
+  return entries
 }
 
 function isStandalone(): boolean {
@@ -85,7 +63,7 @@ function isStandalone(): boolean {
 export async function syncLocalStorageToCache(): Promise<void> {
   if (typeof caches === 'undefined') return
   try {
-    const entries = getAllSyncableEntries()
+    const entries = await withLedgerLock(getAllSyncableEntries)
     const payload = {
       ...entries,
       [SYNC_META_KEY]: String(Date.now()),
@@ -113,39 +91,41 @@ export type SyncResult = { applied: boolean; fullRestore: boolean }
 export async function syncCacheToLocalStorage(): Promise<SyncResult> {
   if (typeof caches === 'undefined') return { applied: false, fullRestore: false }
   try {
+    if (!isStandalone()) return { applied: false, fullRestore: false }
     const cache = await caches.open(CACHE_NAME)
     const res = await cache.match(new Request(SYNC_URL, { method: 'GET' }))
     if (!res) return { applied: false, fullRestore: false }
-    const payload = (await res.json()) as Record<string, string>
-    delete payload[SYNC_META_KEY]
-
-    const hasCriticalLocal =
-      localStorage.getItem('financial_tracker_transactions') != null ||
-      localStorage.getItem('financial_tracker_tokens') != null
-    const hasCriticalCache =
-      payload['financial_tracker_transactions'] != null || payload['financial_tracker_tokens'] != null
-
-    if (!isStandalone()) return { applied: false, fullRestore: false }
-
-    // Standalone: restore from cache when we have no/minimal local data
-    if (!hasCriticalLocal && hasCriticalCache) {
-      applyToLocalStorage(payload)
-      return { applied: true, fullRestore: true }
-    }
-    const localToken = localStorage.getItem('financial_tracker_tokens')
-    const cacheToken = payload['financial_tracker_tokens']
-    if (!localToken && cacheToken) {
-      applyToLocalStorage(payload)
-      return { applied: true, fullRestore: true }
-    }
-    // Merge license only so PWA has same license as Safari
-    if (cacheToken != null) {
-      localStorage.setItem('financial_tracker_tokens', cacheToken)
-      const deviceId = payload['financial_tracker_device_uuid']
-      if (deviceId != null) localStorage.setItem('financial_tracker_device_uuid', deviceId)
-      return { applied: true, fullRestore: false }
-    }
-    return { applied: false, fullRestore: false }
+    const payload = Object.fromEntries(
+      Object.entries(await res.json()).filter(([k, v]) => allowed(k) && typeof v === 'string'),
+    ) as Record<string, string>
+    return await withLedgerLock(() => {
+      const token = 'financial_tracker_tokens'
+      const uuid = 'financial_tracker_device_uuid'
+      const financial = [
+        keys.transactions,
+        keys.pockets,
+        keys.goals,
+        keys.splits,
+        keys.recurring,
+        keys.activity,
+      ]
+      const empty = financial.every((key) => localStorage.getItem(key) === null)
+      const changes: Record<string, string> = {}
+      if (empty && financial.some((k) => payload[k])) {
+        for (const [k, v] of Object.entries(payload)) {
+          if (k !== token && k !== uuid && localStorage.getItem(k) === null) changes[k] = v
+        }
+      }
+      // Never overwrite a device's ledger or its newer license with stale browser data.
+      const device = localStorage.getItem(uuid)
+      if (!localStorage.getItem(token) && payload[token] && (!device || device === payload[uuid])) {
+        changes[token] = payload[token]
+        if (!device && payload[uuid]) changes[uuid] = payload[uuid]
+      }
+      commitStorage(changes)
+      const applied = Object.keys(changes).length > 0
+      return { applied, fullRestore: applied && empty && financial.some((k) => changes[k]) }
+    })
   } catch {
     return { applied: false, fullRestore: false }
   }

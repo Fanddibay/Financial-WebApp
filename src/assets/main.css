@@ -5,43 +5,594 @@
 @layer base {
   :root {
     color-scheme: light;
+    --ink: #1c1a18;
+    --paper: #fff;
+    --subtle: #f5f3ef;
+    --line: #e8e5df;
+    --muted: #6f6962;
+    --coffee: #79553c;
+    --latte: #ebd5bd;
+    --page-edge: max(4vw, (100vw - 1140px) / 2);
+    --bar: 80px;
+    --ease-out: cubic-bezier(.2, .7, .2, 1);
+    --safe-side: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
   }
-
   .dark {
     color-scheme: dark;
+    --ink: #faf8f5;
+    --paper: #22211f;
+    --subtle: #302e2b;
+    --line: #3d3935;
+    --muted: #bdb6af;
+    --coffee: #e6c4a6;
   }
-
-  * {
-    @apply antialiased;
-  }
-
   body {
-    @apply bg-slate-50 text-slate-900 transition-colors dark:bg-slate-900 dark:text-slate-100;
+    @apply bg-slate-50 antialiased dark:bg-slate-900;
+    color: var(--ink);
+    letter-spacing: -.015em;
   }
+  h1, h2, h3, h4 {
+    @apply font-display;
+    letter-spacing: -.03em;
+    overflow-wrap: anywhere;
+  }
+  button, a {
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color .16s, color .16s, box-shadow .16s, scale .12s;
+  }
+  button:enabled:active { scale: .98 }
+  .lucide { stroke-width: 1.8; flex-shrink: 0 }
+  input, textarea, select { accent-color: var(--coffee) }
+  main { scroll-padding-block: 1rem; overscroll-behavior-y: contain }
 }
 
 @layer components {
   .btn-primary {
-    @apply inline-flex items-center gap-2 rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-white shadow-soft transition hover:bg-brand-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60;
+    @apply inline-flex items-center gap-2 rounded-full px-5 py-3 text-sm font-semibold transition hover:opacity-90;
+    background: var(--ink);
+    color: var(--paper);
   }
-
   .card {
-    @apply rounded-2xl border border-slate-200 bg-white/70 p-6 shadow-sm transition hover:-translate-y-0.5 hover:shadow-soft;
+    @apply min-w-0 rounded-[22px] border p-5 sm:p-6;
+    border-color: var(--line);
+    background: var(--paper);
+    box-shadow: 0 2px 4px #38200b04;
+  }
+  .frame {
+    width: calc(100% - 2 * var(--page-edge));
+    max-width: 1140px;
+    margin-inline: auto;
+  }
+  .fp-page {
+    width: calc(100% - 2 * var(--page-edge));
+    max-width: 800px;
+    margin-inline: auto;
+    padding-block: 36px calc(64px + var(--safe-bottom));
+  }
+  .page-heading h1 { @apply font-bold text-3xl tracking-[-.04em] }
+  .page-heading { margin-bottom: 24px }
+  [data-screen^="transaction-"] .fp-page, [data-screen="receipt-scan"] .fp-page { max-width: 580px }
+  [data-screen="profile"] .fp-page { max-width: 700px }
+  [data-screen$="-detail"] .detail-page {
+    width: calc(100% - 2 * var(--page-edge));
+    margin-inline: auto;
+    max-width: 800px;
+    padding-block: 24px;
+  }
+  .wallet-detail { overflow-wrap: anywhere }
+  .wallet-detail > div:first-child { margin-inline: -.55rem }
+  .wallet-actions > button { min-height: 58px; padding-inline: 6px; border-width: 1px; border-radius: 16px }
+  .wallet-actions > button:first-child {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--paper);
+  }
+  .wallet-actions > button:first-child :is(span, svg) { color: inherit }
+  .detail-tabs { padding: 4px; border-radius: 26px; background: var(--line) }
+  .detail-tabs button { border-radius: 22px; font-size: 13px; overflow-wrap: anywhere }
+  .detail-tabs button.bg-slate-100 { color: var(--ink); background: var(--paper) }
+}
+
+.app-header {
+  position: relative;
+  z-index: 30;
+  padding-top: var(--safe-top);
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+.app-header > div { height: var(--bar); justify-content: center }
+.wordmark {
+  font: 800 21px/1 'Plus Jakarta Sans Variable', sans-serif;
+  letter-spacing: -.055em;
+}
+.header-control, .header-avatar {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--subtle);
+}
+.header-control.subscribed, .header-avatar {
+  background: var(--latte);
+  color: #4a311f;
+  font-size: 14px;
+  font-weight: 650;
+  overflow: hidden;
+}
+.header-avatar.router-link-active { box-shadow: 0 0 0 2px var(--coffee) }
+.header-control:hover, .header-avatar:hover { box-shadow: 0 0 0 2px var(--line) }
+.header-tools { gap: 4px }
+.app-nav {
+  position: fixed;
+  z-index: 40;
+  top: var(--safe-top);
+  left: calc(var(--page-edge) + clamp(180px, 16vw, 250px));
+}
+.app-nav > div { height: var(--bar); gap: 4px }
+.app-nav button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 99px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--muted);
+  padding: 11px clamp(12px, 1.05vw, 18px);
+}
+.app-nav button:hover, .app-nav button[aria-current] { color: var(--ink); background: var(--subtle) }
+.app-nav button[aria-current] { font-weight: 675 }
+.app-nav button[aria-current] svg { stroke-width: 2.2 }
+.dark .wordmark img { box-shadow: 0 0 0 1px var(--line); border-radius: 32% }
+.nav-create { position: fixed; right: calc(var(--page-edge) + 200px) }
+.nav-create button, .nav-create button:hover {
+  color: var(--paper);
+  background: var(--ink);
+  padding: 12px 19px;
+  font-weight: 600;
+}
+.nav-create button:hover { opacity: .88 }
+:focus-visible:not([tabindex="-1"]) { outline: 3px solid var(--coffee) !important; outline-offset: 3px }
+:where(.dark) .text-brand:not(.bg-brand) { color: var(--coffee) }
+@media (min-width: 1051px) and (max-width: 1240px) {
+  .nav-create button { width: 44px; height: 44px; font-size: 0; gap: 0; padding: 0 }
+}
+@media (max-width: 1150px) {
+  .app-nav > div { gap: 0 }
+  .app-nav button { padding-inline: 11px; font-size: 13px }
+
+}
+@media (max-width: 1050px) {
+  :root { --bar: 68px; --page-edge: max(16px, 4.5vw, var(--safe-side)) }
+  .app-nav {
+    position: relative;
+    flex: none;
+    inset: auto;
+    width: min(calc(100% - 24px), 440px);
+    margin: 5px auto max(10px, var(--safe-bottom));
+    border-radius: 40px;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    box-shadow: 0 6px 24px #37251015, 0 2px 6px #37251008;
+  }
+  .app-nav > div {
+    height: 68px;
+    padding-inline: 6px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0,1fr));
+    justify-items: center;
+  }
+  .app-nav button {
+    padding: 4px;
+    width: 100%;
+    font-size: clamp(9px, 2.6vw, 11px);
+    flex-direction: column;
+    gap: 3px;
+    min-height: 48px;
+  }
+  .app-nav > div > button:is(:hover,[aria-current]) { background: transparent }
+  .app-nav button[aria-current] svg { fill: color-mix(in srgb, var(--coffee) 18%, transparent) }
+  .nav-create { position: static }
+  .nav-create button, .nav-create button:hover {
+    padding: 0;
+    font-size: 0;
+    gap: 0;
+    height: 50px;
+    width: 50px;
+  }
+  .app-nav svg { width: 22px; height: 22px }
+  .nav-create svg { width: 26px; height: 26px }
+  .app-shell[data-screen^="transaction-"] :is(.app-nav, .chat-button, .app-header),
+  .app-shell[data-screen="receipt-scan"] :is(.app-nav, .chat-button, .app-header) { display: none }
+  .app-shell[data-screen^="transaction-"] .fp-page,
+  .app-shell[data-screen="receipt-scan"] .fp-page { padding-block: calc(18px + var(--safe-top)) calc(30px + var(--safe-bottom)) }
+  .fp-page { padding-block: 24px }
+  .page-heading { margin-bottom: 18px }
+  .page-heading h1 { font-size: 25px; line-height: 1.25 }
+}
+@media (max-width: 640px) {
+  button, a, input:not([type=checkbox],[type=radio]), select, textarea { min-height: 44px; min-width: 44px }
+  input:not([type=checkbox],[type=radio]), select, textarea { font-size: max(1rem, 16px) !important }
+  .wordmark { font-size: 18px; gap: 6px }
+  .wordmark img { width: 30px; height: 30px }
+  .header-tools { gap: 0 }
+  .app-header .header-control, .header-avatar {
+    border: 4px solid transparent; background-clip: padding-box;
+  }
+  .app-header a { display: flex; align-items: center }
+  .page-heading h1 { font-size: 22px }
+  .page-heading p { font-size: 13px }
+  .page-heading > div > div:last-child:not(.min-w-0) { max-width: 43%; flex-wrap: wrap; justify-content: end }
+  .page-heading > div > div:last-child button { padding-inline: 11px; font-size: 13px; min-height: 44px }
+  .wallet-actions > button { padding-inline: 2px }
+  .detail-page .tx-row { padding: 12px 10px }
+}
+@media (max-width: 340px) {
+  .app-header .wordmark { font-size: 13px; gap: 3px }
+}
+@media (max-width: 370px) {
+  .wordmark { font-size: 15px; gap: 4px }
+  .wordmark img { width: 25px; height: 25px }
+  .page-heading h1 { font-size: 19px }
+  .page-heading > div { align-items: flex-start }
+  .page-heading > div > div:last-child button { padding-inline: 9px; font-size: 12px }
+  .page-heading > div > button { margin-left: -6px }
+  .wallet-actions > button span { font-size: 11px }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
   }
 }
 
-@layer utilities {
-  /* Smooth scrolling for modals and scrollable containers */
-  .overflow-y-auto {
-    -webkit-overflow-scrolling: touch;
-    scroll-behavior: smooth;
-  }
-
-  /* Better touch target sizes on mobile */
-  @media (max-width: 640px) {
-    button, a, input, select, textarea {
-      min-height: 44px;
-      min-width: 44px;
-    }
-  }
+@font-face {
+  font-family: 'Inter Variable';
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
 }
+@font-face {
+  font-family: 'Plus Jakarta Sans Variable';
+  font-display: swap;
+  font-weight: 200 800;
+  src: url('@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2') format('woff2');
+}
+
+.dialog-overlay {
+  background: #17100b66;
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+.dialog-overlay > [role="dialog"] { outline: none; animation: present .24s var(--ease-out) }
+.sheet { width: 100%; margin-inline: auto; overflow: hidden; max-height: min(var(--limit), 92dvh) }
+.sheet-footer, .sheet-body:last-child { padding-bottom: calc(1.25rem + var(--safe-bottom)) }
+.calendar button { min-width: 0 }
+.calendar button:focus-visible { outline-offset: -2px !important }
+@keyframes present { from { opacity: .5; translate: 0 20px } to { opacity: 1; translate: 0 0 } }
+@media (min-width: 640px) {
+  .sheet-overlay { justify-content: center }
+  .sheet { max-width: 520px; border-radius: 26px }
+  .sheet > .cursor-grab { display: none }
+  .sheet-header { padding: 24px 24px 18px }
+  .sheet-body, .sheet-footer { padding-inline: 24px }
+  .sheet-header h2 { font-size: 23px; font-weight: 700 }
+}
+@media (max-width: 640px) {
+  .app-shell[data-screen^="transaction-"] .page-heading p { font-size: 12px }
+}
+.empty-receipt {
+  display: block;
+  background: url('./receipt.svg') center / contain no-repeat;
+  width: 108px;
+  height: 85px;
+  margin-bottom: 10px;
+}
+
+/* Chart.js updates its pixel dimensions one frame after the grid resizes. */
+.card canvas { max-width: 100% }
+
+/* The capsule occupies its own row so controls never sit underneath it. */
+@media (max-width: 1050px) {
+  .app-nav > div::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    left: 6px;
+    top: 7px;
+    bottom: 7px;
+    width: calc((100% - 12px) / 5);
+    border-radius: 30px;
+    background: var(--subtle);
+    opacity: 0;
+    transform: translateX(var(--active-offset, 0%));
+    transition: transform .32s var(--ease-out), opacity .16s;
+  }
+  .app-nav[data-tab="home"] { --active-offset: 0% }
+  .app-nav[data-tab="pockets"] { --active-offset: 100% }
+  .app-nav[data-tab="transactions"] { --active-offset: 300% }
+  .app-nav[data-tab="profile"] { --active-offset: 400% }
+  .app-nav:is([data-tab="home"], [data-tab="pockets"], [data-tab="transactions"], [data-tab="profile"]) > div::before { opacity: 1 }
+  .app-nav .nav-create { z-index: 1 }
+  .app-nav button { touch-action: manipulation }
+}
+@media (max-width: 1050px) and (max-height: 510px) and (orientation: landscape) {
+  :root { --bar: 50px }
+  .app-nav { margin-top: 2px; margin-bottom: max(4px, var(--safe-bottom)) }
+  .app-nav > div { height: 50px }
+  .app-nav > div::before { inset-block: 3px }
+  .app-nav > div > button { gap: 1px; min-height: 44px; font-size: 10px }
+  .app-nav > div > button svg { width: 18px; height: 18px }
+  .header-control, .header-avatar { width: 44px; height: 44px }
+  .nav-create button, .nav-create button:hover { height: 44px; width: 44px }
+  .dialog-overlay { padding-inline: var(--safe-side) }
+  .sheet-header, .sheet-footer { padding-block: 8px }
+  .sheet-body:has(.method) { padding-block: 10px }
+  .sheet-header button { min-width: 44px; min-height: 44px }
+}
+
+.overlay-enter-active { transition: opacity .24s var(--ease-out) }
+.overlay-leave-active { transition: opacity .16s ease-in; pointer-events: none }
+.overlay-enter-from, .overlay-leave-to { opacity: 0 }
+.overlay-leave-active > [role="dialog"] { transition: translate .16s ease-in; translate: 0 10px }
+@media (max-width: 639px) {
+  .sheet-overlay > .sheet { animation: sheet-up .32s var(--ease-out) }
+  .sheet-overlay.overlay-leave-active > .sheet { translate: 0 30px }
+}
+@keyframes sheet-up {
+  from { transform: translateY(min(72px, 16%)) }
+  to { transform: translateY(0) }
+}
+
+/* Only animate freshly mounted page content. Persistent controls stay interactive. */
+@media (prefers-reduced-motion: no-preference) {
+  main[data-motion="next"] { --enter-x: 16px }
+  main[data-motion="previous"] { --enter-x: -16px }
+  main[data-motion="rise"] { --enter-y: 14px }
+  main[data-motion="return"] { --enter-y: -9px }
+  main[data-motion] > :is(.fp-page, .overview, .detail-page) {
+    animation: page-in .29s var(--ease-out);
+  }
+  .overview > :is(.balance, .weekly, .recent, .goals),
+  .fp-page > .card:first-of-type, .wallet-detail, .assets-summary {
+    animation: reveal-card .33s var(--ease-out) backwards;
+  }
+  .overview > :is(.recent, .goals) { animation-delay: 45ms }
+  .app-nav button[aria-current] svg { animation: activate-icon .28s var(--ease-out) }
+  .pocket-tabs button, .detail-tabs button { transition: color .16s, background-color .24s var(--ease-out) }
+  .pocket-tabs + div { animation: reveal-card .24s var(--ease-out) }
+}
+@keyframes page-in {
+  from { opacity: .35; transform: translate3d(var(--enter-x, 0px), var(--enter-y, 0px), 0) }
+  to { opacity: 1; transform: none }
+}
+@keyframes reveal-card {
+  from { opacity: .6; translate: 0 8px }
+  to { opacity: 1; translate: 0 0 }
+}
+@keyframes activate-icon {
+  from { transform: scale(.91) }
+  58% { transform: scale(1.08) }
+  to { transform: scale(1) }
+}
+
+/* Reserve the unobscured space for inputs and scrollable sheets. */
+[data-keyboard] :is(.app-shell, .dialog-overlay) {
+  position: fixed;
+  inset: var(--visible-top) 0 auto;
+  height: var(--visible-height);
+  --safe-bottom: 0px;
+}
+[data-keyboard] .dialog-overlay { padding-top: var(--safe-top) }
+[data-keyboard] .dialog-overlay:not(.sheet-overlay) { padding-block: max(8px, var(--safe-top)) 8px }
+[data-keyboard] .dialog-overlay > [role="dialog"] { max-height: 100% }
+[data-keyboard] .sheet-header, [data-keyboard] .sheet-footer { padding-block: 8px }
+[data-keyboard] :is(input, textarea) { scroll-margin-block: 12px }
+[data-keyboard] .sheet textarea {
+  max-height: clamp(76px, calc(var(--visible-height) - var(--safe-top) - 204px), 200px);
+  transition-property: border-color, box-shadow;
+}
+@media (max-width: 1050px) {
+  [data-keyboard] .app-nav { display: none }
+}
+@media (max-height: 510px) and (orientation: landscape) {
+  /* With a landscape keyboard, headers and footers can consume the whole sheet. */
+  [data-keyboard] .sheet { display: block; overflow-y: auto; overscroll-behavior: contain }
+  [data-keyboard] .sheet-body { overflow: visible }
+  [data-keyboard] .sheet > .cursor-grab { display: none }
+}
+
+/* Shared feedback for touch screens, including teleported sheets. */
+.sheet-overlay .sheet {
+  translate: 0 var(--pull, 0px);
+  transition: translate .22s var(--ease-out);
+  background: var(--paper);
+}
+.sheet-overlay .sheet[data-dragging] { transition: none; user-select: none }
+.sheet-header h2 { font-weight: 740; letter-spacing: -.035em; line-height: 1.25 }
+.sheet-header p, .sheet-header h2, .sheet-footer button { overflow-wrap: anywhere }
+.sheet-header p { color: var(--muted) }
+.sheet-header, .sheet-footer { border-color: var(--line) }
+.sheet-header button, .sheet-footer button { touch-action: manipulation }
+.sheet-body :is(input, select, textarea) { max-width: 100%; scroll-margin-block: 14px }
+.sheet-body :where(input,select,textarea):not([type=checkbox],[type=radio],[type=range]):focus-visible {
+  outline-offset: 1px !important;
+}
+:where(.app-shell,.dialog-overlay) :is(button,a,[role=button]) { touch-action: manipulation }
+:where(.sheet, .fp-page) :is(.text-slate-500,.text-slate-400):not(svg) { color: var(--muted) }
+:where(.sheet, .fp-page) :is(input,textarea)::placeholder { color: var(--muted); opacity: 1 }
+.sheet-header .sheet-close { background: var(--subtle); color: var(--ink) }
+@media (max-width: 639px) {
+  .sheet-header { padding-block: 2px 14px }
+  .sheet-header, .sheet-footer, .sheet-body {
+    padding-inline: max(16px, 5vw, var(--safe-side));
+  }
+  .sheet-header > div:first-child { align-items: center }
+  .sheet-header .sheet-close { flex: none }
+  .sheet-body { padding-top: 16px }
+  .sheet-footer { padding-block: 12px calc(12px + var(--safe-bottom)) }
+  .sheet-footer > .flex.justify-end > button { flex: 1 1 0; min-width: 0; padding-inline: 8px }
+  .sheet-footer > .flex > button { min-height: 48px }
+  .sheet-footer > .flex > button:only-child { width: 100% }
+  .sheet-overlay .sheet { max-height: min(var(--limit), calc(100dvh - var(--safe-top) - 6px)) }
+  .sheet-overlay.overlay-leave-active > .sheet { translate: 0 36px }
+  .app-shell:not([data-screen^="transaction-"]) .page-heading > div { align-items: center }
+  .app-shell:not([data-screen^="transaction-"]) .page-heading h1 { line-height: 1.18; font-weight: 750; text-wrap: balance }
+  .page-heading p { color: var(--muted); line-height: 1.45; text-wrap: pretty }
+}
+@media (max-width: 639px) and (max-height: 540px) {
+  .sheet-overlay .sheet { max-height: calc(100dvh - var(--safe-top) - 6px) }
+}
+[data-keyboard] .sheet-overlay .sheet { max-height: 100% }
+
+/* Engraved linework stays outside the text and doesn't intercept taps. */
+.engraved {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.engraved::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url('./lines.svg') center / 100% 100% no-repeat;
+  mask-image: linear-gradient(105deg, transparent 24%,#000);
+  opacity: .3;
+}
+.money-figure {
+  font: 760 clamp(22px,6.6vw,34px)/1.25 'Plus Jakarta Sans Variable', sans-serif;
+  letter-spacing: -.04em;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.touch-choice { display:flex; gap:6px; align-items:stretch }
+.touch-choice.grid { display:grid }
+.touch-choice > button {
+  flex:1; min-width:0; min-height:44px; border:1px solid var(--line); border-radius:16px;
+  padding:10px 4px; font-size:13px; font-weight:600; overflow-wrap:anywhere;
+}
+.touch-choice button[aria-pressed=true] { border-color:var(--ink); background:var(--ink); color:var(--paper) }
+@media (max-width: 639px) {
+  .nav-create button, .nav-create button:hover { box-shadow: 0 3px 8px #211d171c, 0 0 0 4px var(--paper) }
+  .app-nav > div::before { background: color-mix(in srgb, var(--latte) 36%,var(--paper)) }
+  .nav-create button:active svg { transform: rotate(32deg) }
+  .nav-create button svg { transition: transform .16s var(--ease-out) }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .money-reveal { animation: amount-in .18s var(--ease-out) }
+  @keyframes amount-in { from { opacity:.55; transform:translateY(4px) } }
+}
+
+.wallet-tile.engraved::before { opacity:.2; mask-image:linear-gradient(235deg,black,transparent 58%) }
+.wallet-tile.engraved { border-radius:22px; padding:clamp(12px,3.7vw,20px); min-height:146px; justify-content:space-between }
+.wallet-tile p { font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+.wallet-tile > div:first-child > span { white-space:normal; text-align:right }
+.wallet-detail {color:#281b13}
+.wallet-detail.inverted { color:#fff }
+.wallet-detail.engraved::before { opacity:.33 }
+.wallet-detail.inverted::before {filter:brightness(2)}
+.wallet-detail > div:first-child button {background:#fff5;color:#251e19}
+.wallet-detail.inverted > div:first-child button {background:#0003;color:white}
+.wallet-detail > div:nth-child(2) { align-items:center }
+.wallet-detail h1 {white-space:normal;overflow-wrap:anywhere}
+.wallet-detail > div:nth-child(3) > p { font:760 clamp(23px,6.8vw,32px)/1.25 'Plus Jakarta Sans Variable',sans-serif;letter-spacing:-.04em;overflow-wrap:anywhere }
+.wallet-flow,.goal-meter {margin-top:16px;padding-top:12px;border-top:1px solid #49362732;font-variant-numeric:tabular-nums}
+.wallet-flow {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-size:13px}
+.wallet-flow strong {display:block;font-size:clamp(14px,3.7vw,18px);overflow-wrap:anywhere}
+.wallet-actions button { padding-inline:6px; text-wrap:balance }
+.detail-tabs button {min-width:0; overflow-wrap:anywhere; text-wrap:balance}
+@media(max-width:480px) {
+  .detail-tabs button {font-size:12px}
+  .wallet-detail {padding:12px 17px 18px}
+  .wallet-tile.engraved { gap:14px }
+  .wallet-tile.engraved p { font-size:14px }
+}
+
+@media (prefers-reduced-motion:no-preference) {
+  .reveal-section { animation: amount-in 210ms var(--ease-out) }
+}
+
+/* Admin has its own navigation, outside the scrolling area. */
+.admin-page, .admin-gate {
+  margin:auto; padding:calc(22px + var(--safe-top)) max(16px, var(--safe-side)) calc(22px + var(--safe-bottom));
+  max-width:1120px; overflow-wrap:anywhere;
+}
+.admin-page {padding-bottom:18px}
+.admin-form {max-width:660px}
+.admin-gate {display:grid; place-items:center; min-height:100%}
+.admin-gate .card {padding:clamp(18px,5vw,36px)}
+.admin-section {margin-bottom:16px}
+.admin-page h1 {letter-spacing:-.04em; line-height:1.18}
+.admin-stats {padding:14px; border-radius:22px; background:linear-gradient(120deg,#f6eadc,#e8c8aa)}
+.admin-stats > div {background:none; border:none; padding:3px 10px}
+.admin-stats > div + div {border-left:1px solid #724b3155; border-radius:0}
+.admin-stats > div > p {color:#342215; font-size:14px}
+.admin-stats > div > p:last-child {font-size:26px; font-variant-numeric:tabular-nums}
+.admin-filters {display:grid; grid-template-columns:minmax(0,1fr) minmax(115px,31%); gap:8px}
+.admin-search input {padding-left:36px}
+.admin-filters select {padding-left:10px; padding-right:24px}
+.admin-filters :is(input,select) {border-radius:18px; background-color:var(--paper); font-size:16px}
+.admin-page button {min-height:44px; min-width:44px}
+.admin-page table {table-layout:fixed}
+.admin-page td {overflow-wrap:anywhere}
+.admin-page td button {flex-shrink:0}
+.admin-page code {white-space:normal}
+.admin-page td:first-child {width:25%}
+.admin-page .admin-pagination {max-width:100%}
+@media(max-width:879px) {
+  .admin-page :is(table,tbody,tr) {display:block; min-width:0; background:none; width:100%}
+  .admin-page thead {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
+  .admin-page tr {padding:12px 16px; border-radius:22px; border:1px solid var(--line); background:var(--paper); margin-bottom:12px}
+  .admin-page td, .admin-page td:first-child {display:flex; gap:10px; width:100%; align-items:center; justify-content:space-between; padding:9px 0; font-size:14px; text-align:end}
+  .admin-page td[data-label]::before {content:attr(data-label); min-width:25%; font-size:13px; color:var(--muted); font-weight:550; text-align:left}
+  .admin-page td + td {border-top:1px solid var(--line)}
+  .admin-page td[data-label="License Token"] {display:block; text-align:left}
+  .admin-page td[data-label="License Token"] > div {justify-content:space-between; text-align:left}
+  .admin-page td[data-label="Actions"] button {min-width:128px}
+  .admin-page td .text-xs {font-size:13px}
+}
+@media(max-width:480px) {
+  .admin-pagination > div {order:1; width:100%; justify-content:center}
+  .admin-filters {grid-template-columns:minmax(0,1fr)}
+}
+
+/* Keep keyboard focus distinct on both the paper and latte surfaces. */
+.detail-tabs button:not([aria-pressed="true"]) {color:var(--ink)}
+:where(.sheet-body,.fp-page) :is(button,a,summary,input,select,textarea){scroll-margin-block:10px}
+:where(.sheet,.fp-page) summary {cursor:pointer;min-height:44px}
+.sheet-footer button {min-height:48px}
+.sheet-header .sheet-close {width:44px;height:44px}
+.sheet-header > div:first-child {gap:8px;flex-wrap:wrap}
+.sheet-header > div:first-child > div:first-child {flex:1 0 min(100%,6rem)}
+.sheet-header > div:first-child > div:last-child {gap:8px;margin-inline-start:auto}
+button:disabled {cursor:not-allowed}
+@media(forced-colors:active){
+  button,select,input,textarea{border:1px solid ButtonText}
+  [aria-pressed=true],[aria-current=page],[role=switch][aria-checked=true]{outline:2px solid SelectedItem;outline-offset:-3px}
+  :focus-visible:not([tabindex="-1"]){outline-color:Highlight!important}
+}
+.skip-link {
+  position: fixed;
+  z-index: 100;
+  top: calc(var(--safe-top) + 8px);
+  left: var(--page-edge);
+  padding: 12px 20px;
+  border-radius: 24px;
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 650;
+  transform: translateY(calc(-100% - var(--safe-top) - 16px));
+}
+.skip-link:focus {transform: none}
+#main-content:focus-visible {outline: 3px solid var(--coffee); outline-offset: -3px}

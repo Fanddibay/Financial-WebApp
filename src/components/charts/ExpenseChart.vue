@@ -152,7 +152,7 @@ const chartOptions = computed(() => ({
   animation: {
     animateRotate: true,
     animateScale: true,
-    duration: 600,
+    duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 320,
     easing: 'easeOutQuart' as const,
   },
 }))
@@ -184,7 +184,7 @@ const chartOptions = computed(() => ({
         </div>
       </div>
       <div class="relative z-10" style="width: 280px; height: 280px;">
-        <Doughnut :data="chartData" :options="chartOptions" />
+        <Doughnut :aria-label="[label, ...visibleCategories.map(row => row.category + ' ' + formatIDR(row.total))].join('. ')" :data="chartData" :options="chartOptions" />
       </div>
     </div>
   </div>

@@ -1,5 +1,19 @@
+<script lang="ts">
+import {
+  ArrowLeftRight, Banknote, BriefcaseBusiness, CarFront, ChartNoAxesCombined,
+  Coffee, Gamepad2, Gift, HeartPulse, Package, ReceiptText, ShoppingBag, Utensils,
+} from '@lucide/vue'
+
+const icons = new Map<string, typeof Package>([
+  ['🍽️', Utensils], ['🚗', CarFront], ['🛍️', ShoppingBag], ['📋', ReceiptText],
+  ['🎮', Gamepad2], ['🏥', HeartPulse], ['☕', Coffee], ['📈', ChartNoAxesCombined],
+  ['💵', Banknote], ['💼', BriefcaseBusiness], ['💰', Banknote], ['🎁', Gift],
+] as const)
+</script>
+
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, inject } from 'vue'
+import BottomSheet from '@/components/ui/BottomSheet.vue'
 import { useRouter } from 'vue-router'
 import type { Transaction } from '@/types/transaction'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
@@ -20,6 +34,7 @@ interface Props {
   /** When true (e.g. on pocket/goal detail), clicking a transfer card does not navigate to the other pocket/goal. */
   disableTransferNavigation?: boolean
   hideActions?: boolean
+  hideAmount?: boolean
   /** List style: no card border/background, full-width row with bottom border only */
   flat?: boolean
 }
@@ -31,16 +46,13 @@ const emit = defineEmits<{
   delete: [id: string]
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
 const pocketStore = usePocketStore()
 const goalStore = useGoalStore()
 
 const openMenuId = inject<{ value: string | null }>('transactionMenuOpenId', { value: null })
 const setOpenMenuId = inject<(id: string | null) => void>('transactionMenuSetOpenId', () => { })
-
-const rootRef = ref<HTMLElement | null>(null)
-let clickOutsideHandler: ((e: MouseEvent) => void) | null = null
 
 const isMenuOpen = computed(() => openMenuId.value === props.transaction.id)
 
@@ -50,43 +62,15 @@ function toggleMenu(e: MouseEvent) {
   setOpenMenuId(next)
 }
 
-function closeIfOutside(e: MouseEvent) {
-  const target = e.target as Node
-  if (rootRef.value && !rootRef.value.contains(target)) {
-    setOpenMenuId(null)
-    if (clickOutsideHandler) {
-      document.removeEventListener('click', clickOutsideHandler)
-      clickOutsideHandler = null
-    }
-  }
-}
-
-watch(isMenuOpen, (open) => {
-  if (open) {
-    nextTick(() => {
-      clickOutsideHandler = closeIfOutside
-      setTimeout(() => document.addEventListener('click', clickOutsideHandler!), 0)
-    })
-  } else if (clickOutsideHandler) {
-    document.removeEventListener('click', clickOutsideHandler)
-    clickOutsideHandler = null
-  }
-})
-
-onBeforeUnmount(() => {
-  if (clickOutsideHandler) {
-    document.removeEventListener('click', clickOutsideHandler)
-  }
-})
-
 const isTransfer = computed(() => props.transaction.type === 'transfer')
 
-const formattedAmount = computed(() => formatIDR(props.transaction.amount))
+const formattedAmount = computed(() => props.hideAmount ? 'Rp ••••••' : formatIDR(props.transaction.amount))
 
 
 const categoryIcon = computed(() => {
-  if (isTransfer.value) return '↔️'
-  return getCategoryIcon(props.transaction.category, props.transaction.type as 'income' | 'expense')
+  const { category, type } = props.transaction
+  if (type === 'transfer') return ArrowLeftRight
+  return icons.get(getCategoryIcon(category, type)) ?? Package
 })
 
 const displayTitle = computed(() => {
@@ -98,10 +82,14 @@ const displayTitle = computed(() => {
   const pid = props.contextPocketId
   const fromId = props.transaction.pocketId
   const toId = props.transaction.transferToPocketId
-  const fromName = toId ? pocketStore.getPocketById(fromId)?.name ?? fromId : ''
-  const toName = toId ? pocketStore.getPocketById(toId)?.name ?? toId : ''
-  if (pid === toId) return `From ${fromName}`
-  return `To ${toName}`
+  const fromName = props.transaction.goalId
+    ? goalStore.getGoalById(props.transaction.goalId)?.name
+    : pocketStore.getPocketById(fromId)?.name
+  const toName = props.transaction.transferToGoalId
+    ? goalStore.getGoalById(props.transaction.transferToGoalId)?.name
+    : toId && pocketStore.getPocketById(toId)?.name
+  if (pid && pid === toId && fromName) return t('nav.from', { name: fromName })
+  return toName ? t('nav.to', { name: toName }) : desc
 })
 
 const isFromDeletedPocket = computed(() =>
@@ -153,32 +141,15 @@ const pocketLabel = computed(() => {
     return goal?.name ?? ''
   }
   const pocket = pocketStore.getPocketById(tx.pocketId)
-  return pocket?.name ?? ''
+  return pocket?.type === 'main' && pocket.name === 'Main Pocket' ? t('pocket.mainPocket') : pocket?.name ?? ''
 })
 
 const isInflow = computed(() => {
   if (!isTransfer.value) return props.transaction.type === 'income'
-  return props.contextPocketId === props.transaction.transferToPocketId
+  return !!props.contextPocketId && props.contextPocketId === props.transaction.transferToPocketId
 })
 
-const cardClass = computed(() => {
-  if (isTransfer.value) return 'border-slate-200 bg-slate-50/50 dark:border-slate-700 dark:bg-slate-800/30'
-  return props.transaction.type === 'income'
-    ? 'border-green-200 bg-green-50/40 dark:border-green-800/50 dark:bg-green-900/10'
-    : 'border-red-200 bg-red-50/30 dark:border-red-900/40 dark:bg-red-900/10'
-})
-
-const iconBgClass = computed(() => {
-  if (isTransfer.value) return 'bg-slate-200 dark:bg-slate-600'
-  return props.transaction.type === 'income'
-    ? 'bg-green-100 dark:bg-green-900/40'
-    : 'bg-red-100 dark:bg-red-900/30'
-})
-
-const amountClass = computed(() => {
-  if (isTransfer.value) return isInflow.value ? 'text-green-700 dark:text-green-400' : 'text-slate-700 dark:text-slate-300'
-  return props.transaction.type === 'income' ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-400'
-})
+const amountClass = computed(() => isInflow.value ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-900 dark:text-white')
 
 const allowEdit = computed(
   () =>
@@ -197,7 +168,7 @@ function handleDelete() {
   emit('delete', props.transaction.id)
 }
 
-function handleCardClick(e: MouseEvent) {
+function handleCardClick(e: Event) {
   const target = e.target as HTMLElement
   if (target.closest('button') || target.closest('[role="menu"]') || isMenuOpen.value) return
 
@@ -219,37 +190,39 @@ function handleCardClick(e: MouseEvent) {
 </script>
 
 <template>
-  <div ref="rootRef"
+  <div :data-type="transaction.type"
+    :tabindex="disableTransferNavigation && isTransfer ? undefined : 0"
+    @keydown.enter.self="handleCardClick"
     :class="[
-      'relative flex cursor-pointer items-center justify-between gap-4 transition',
+      'tx-row relative flex cursor-pointer items-center justify-between gap-2 transition',
       flat
-        ? 'border-b border-slate-200 py-3 dark:border-slate-700 hover:bg-slate-50/50 dark:hover:bg-slate-800/50'
-        : ['rounded-xl border p-3.5 hover:shadow-sm', cardClass],
+        ? 'border-b border-slate-200 last:border-0 py-3.5 dark:border-slate-700 hover:bg-slate-50/50 dark:hover:bg-slate-700/30'
+        : 'rounded-2xl border border-slate-200 bg-white p-3.5 hover:shadow-sm dark:border-slate-700 dark:bg-slate-800',
     ]"
     @click="handleCardClick">
     <!-- Left: icon + details -->
     <div class="min-w-0 flex-1">
       <div class="flex items-start gap-3">
-        <div :class="['flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xl', iconBgClass]">
-          {{ categoryIcon }}
+        <div class="tx-symbol flex h-10 w-10 shrink-0 items-center justify-center rounded-full">
+          <component :is="categoryIcon" :size="20" />
         </div>
         <div class="min-w-0 flex-1 space-y-1">
-          <h3 class="truncate text-base font-semibold leading-tight text-slate-900 dark:text-slate-100">
+          <h3 class="truncate font-sans text-[15px] font-semibold leading-tight tracking-[-.02em] text-slate-900 dark:text-slate-100">
             <template v-if="displayTitleLabel">{{ displayTitleMain }}</template>
-            <template v-else>{{ displayTitle }}</template>
+            <template v-else>{{ displayTitle || transaction.description || transaction.category }}</template>
           </h3>
           <span v-if="displayTitleLabel"
             class="text-xs font-normal text-slate-500 dark:text-slate-400">
             {{ displayTitleLabel }}
           </span>
           <span v-else-if="!isTransfer"
-            class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
-            <span class="rounded-lg">{{ categoryIcon }} {{ transaction.category }}</span>
+            class="flex items-center gap-1.5 text-xs font-normal text-slate-600 dark:text-slate-300">
+            <span class="line-clamp-1 break-all">{{ transaction.category }}</span>
             <span
               v-if="transaction.referenceType === 'recurring'"
               class="rounded-full bg-brand/20 px-2 py-0.5 text-[10px] font-medium text-brand dark:bg-brand/30"
             >
-              Rutin
+              {{ t('mobile.routine') }}
             </span>
           </span>
           <span v-else
@@ -260,41 +233,59 @@ function handleCardClick(e: MouseEvent) {
       </div>
     </div>
     <!-- Right: amount + pocket (stacked), dots vertical di samping -->
-    <div class="flex shrink-0 items-center gap-3">
-      <div class="flex flex-col items-end gap-0.5">
-        <span :class="['text-sm font-bold tabular-nums', amountClass]">
-          {{ isInflow ? '+' : '-' }}{{ formattedAmount }}
+    <div class="flex max-w-[52%] items-center gap-1">
+      <div class="flex min-w-0 flex-col items-end gap-0.5 text-right [overflow-wrap:anywhere]">
+        <span :class="['text-sm font-semibold tabular-nums tracking-[-.025em]', amountClass]">
+          {{ isTransfer && !contextPocketId ? '' : isInflow ? '+' : '−' }}{{ formattedAmount }}
         </span>
         <p v-if="pocketLabel" class="text-xs leading-tight text-slate-500 dark:text-slate-400">
           {{ pocketLabel }}
         </p>
       </div>
-      <div class="relative flex shrink-0 items-start">
-        <button v-if="!hideActions" type="button"
-          class="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-200/80 hover:text-slate-700 dark:hover:bg-slate-600 dark:hover:text-slate-300"
+      <div :class="{ hidden: hideActions }" class="relative shrink-0">
+        <button v-if="!hideActions" type="button" aria-haspopup="dialog" :aria-expanded="isMenuOpen"
+          class="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-200/80 hover:text-slate-700 dark:hover:bg-slate-600 dark:hover:text-slate-300"
           :aria-label="t('transaction.actions')" @click="toggleMenu">
           <font-awesome-icon :icon="['fas', 'ellipsis-vertical']" class="h-4 w-4" />
         </button>
-        <Transition enter-active-class="transition duration-150 ease-out" enter-from-class="opacity-0 scale-95"
-          enter-to-class="opacity-100 scale-100" leave-active-class="transition duration-100 ease-in"
-          leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-95">
-          <div v-if="isMenuOpen"
-            class="absolute right-0 top-full z-10 mt-1 min-w-[140px] rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-800">
+        <BottomSheet v-if="isMenuOpen" :is-open="isMenuOpen" :title="t('transaction.actions')" @close="setOpenMenuId(null)">
+          <div class="engraved mb-3 rounded-2xl bg-[var(--subtle)] p-4 [overflow-wrap:anywhere]">
+            <p class="text-sm text-[var(--muted)]">{{ new Date(transaction.date.slice(0,10) + 'T12:00:00').toLocaleDateString(locale, { dateStyle:'medium' }) }} · {{ transaction.category }}</p>
+            <p class="money-figure my-2">{{ isTransfer && !contextPocketId ? '' : isInflow ? '+' : '−' }}{{ formattedAmount }}</p>
+            <p class="font-semibold">{{ displayTitle || transaction.description || transaction.category }}</p>
+            <p class="text-sm">{{ pocketLabel }}</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
             <button v-if="allowEdit" type="button"
-              class="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-slate-700 transition hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/50"
+              class="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--subtle)] px-3 py-2.5 text-left text-sm text-slate-700 transition hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/50"
               @click="handleEdit">
               <font-awesome-icon :icon="['fas', 'edit']" class="h-4 w-4 text-slate-500" />
               {{ t('common.edit') }}
             </button>
             <button type="button"
-              class="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+              class="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--subtle)] px-3 py-2.5 text-left text-sm text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
               @click="handleDelete">
               <font-awesome-icon :icon="['fas', 'trash']" class="h-4 w-4" />
               {{ t('common.delete') }}
             </button>
           </div>
-        </Transition>
+        </BottomSheet>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.tx-symbol { color: var(--coffee); background: var(--subtle) }
+[data-type="income"] .tx-symbol { color: #31765a; background: #e8f4ec }
+[data-type="transfer"] .tx-symbol { color: #704b2b; background: #efdfcf }
+.dark [data-type="income"] .tx-symbol { color: #a4dfbd; background: #213a2e }
+@media (max-width: 480px) {
+  .tx-row { gap: 5px }
+  .tx-row h3 { font-size: 14px }
+  .tx-symbol { width: 33px; height: 33px }
+  .tx-symbol svg { width: 17px }
+  .tx-row .gap-3 { gap: 8px }
+  .tx-row .text-sm { font-size: 13px }
+}
+</style>

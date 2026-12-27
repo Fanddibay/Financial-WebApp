@@ -11,6 +11,9 @@ export const useThemeStore = defineStore('theme', () => {
   // Apply theme to document
   function applyTheme(newTheme: Theme) {
     theme.value = newTheme
+    document.querySelector('meta[name="theme-color"]')?.setAttribute(
+      'content', newTheme === 'dark' ? '#171614' : '#f8f7f5',
+    )
     localStorage.setItem(STORAGE_KEY, newTheme)
     
     if (newTheme === 'dark') {

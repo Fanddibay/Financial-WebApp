@@ -1,6 +1,5 @@
 import { ref, computed, watch } from 'vue'
 import { supabase } from '@/services/supabase'
-import { useAdminAuth } from './useAdminAuth'
 import type { LicenseToken, AdminLicenseFilters } from '@/types/admin'
 
 /**
@@ -11,7 +10,6 @@ export function useAdminLicenses() {
   const licenses = ref<LicenseToken[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
-  const { user } = useAdminAuth()
 
   const filters = ref<AdminLicenseFilters>({
     status: 'all',
@@ -102,11 +100,9 @@ export function useAdminLicenses() {
         device_id: item.device_id || null,
         status: (item.status || 'inactive') as 'active' | 'inactive' | 'disabled',
         activated_at: item.activated_at || null,
-        // created_at doesn't exist in the table schema, so we don't map it
       }))
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'Failed to fetch licenses'
-      console.error('Error fetching licenses:', err)
       licenses.value = []
     } finally {
       loading.value = false
@@ -128,18 +124,13 @@ export function useAdminLicenses() {
           activated_at: new Date().toISOString(),
         })
         .eq('token', token)
+        .neq('status', 'disabled')
+        .select('status')
+        .single()
 
       if (updateError) {
         throw updateError
       }
-
-      // Log audit entry
-      await logAuditAction({
-        action: 'activate',
-        license_token: token,
-        performed_by: user.value?.email || null,
-        source: 'admin_panel',
-      })
 
       // Refresh licenses
       await fetchLicenses()
@@ -147,7 +138,6 @@ export function useAdminLicenses() {
       return { success: true }
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'Failed to activate license'
-      console.error('Error activating license:', err)
       return { success: false, error: error.value }
     } finally {
       loading.value = false
@@ -170,18 +160,13 @@ export function useAdminLicenses() {
           activated_at: null,
         })
         .eq('token', token)
+        .neq('status', 'disabled')
+        .select('status')
+        .single()
 
       if (updateError) {
         throw updateError
       }
-
-      // Log audit entry
-      await logAuditAction({
-        action: 'deactivate',
-        license_token: token,
-        performed_by: user.value?.email || null,
-        source: 'admin_panel',
-      })
 
       // Refresh licenses
       await fetchLicenses()
@@ -189,7 +174,6 @@ export function useAdminLicenses() {
       return { success: true }
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'Failed to deactivate license'
-      console.error('Error deactivating license:', err)
       return { success: false, error: error.value }
     } finally {
       loading.value = false
@@ -212,19 +196,13 @@ export function useAdminLicenses() {
           activated_at: null,
         })
         .eq('token', token)
+        .neq('status', 'disabled')
+        .select('status')
+        .single()
 
       if (updateError) {
         throw updateError
       }
-
-      // Log audit entry
-      await logAuditAction({
-        action: 'deactivate',
-        license_token: token,
-        performed_by: user.value?.email || null,
-        source: 'admin_panel',
-        details: 'License disabled permanently',
-      })
 
       // Refresh licenses
       await fetchLicenses()
@@ -232,40 +210,9 @@ export function useAdminLicenses() {
       return { success: true }
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'Failed to disable license'
-      console.error('Error disabling license:', err)
       return { success: false, error: error.value }
     } finally {
       loading.value = false
-    }
-  }
-
-  /**
-   * Log audit action
-   */
-  async function logAuditAction(log: {
-    action: 'activate' | 'deactivate' | 'refund' | 'create' | 'update' | 'system'
-    license_token: string | null
-    performed_by: string | null
-    source: 'admin_panel' | 'webhook' | 'system'
-    details?: string | null
-  }) {
-    try {
-      const { error: insertError } = await supabase.from('audit_logs').insert({
-        action: log.action,
-        license_token: log.license_token,
-        performed_by: log.performed_by,
-        source: log.source,
-        details: log.details || null,
-        created_at: new Date().toISOString(),
-      })
-
-      if (insertError) {
-        console.error('Failed to log audit action:', insertError)
-        // Don't throw - audit logging should not block operations
-      }
-    } catch (err) {
-      console.error('Error logging audit action:', err)
-      // Don't throw - audit logging should not block operations
     }
   }
 
@@ -280,8 +227,6 @@ export function useAdminLicenses() {
       // Generate UUID v4 token
       const token = crypto.randomUUID()
 
-      // Insert data - based on actual table schema (token, device_id, status, activated_at)
-      // Note: created_at is NOT in the table schema
       const insertData = {
         token,
         status: 'inactive' as const,
@@ -293,44 +238,8 @@ export function useAdminLicenses() {
         .select()
         .single()
 
-      if (insertError) {
-        console.error('Insert error details:', insertError)
-        
-        // Check for RLS/permission errors
-        if (insertError.message && (
-          insertError.message.includes('permission') || 
-          insertError.message.includes('RLS') || 
-          insertError.message.includes('policy') ||
-          insertError.code === '42501' // PostgreSQL permission denied
-        )) {
-          throw new Error('Permission denied. Please check that RLS policies allow INSERT operations for authenticated users. Run the fix-admin-rls.sql migration.')
-        }
-
-        // Check for duplicate token error
-        if (insertError.message && (
-          insertError.message.includes('duplicate') || 
-          insertError.message.includes('unique') ||
-          insertError.code === '23505' // PostgreSQL unique violation
-        )) {
-          throw new Error('License token already exists. Please try generating again.')
-        }
-
-        // Check for column/schema errors
-        if (insertError.message && insertError.message.includes('column')) {
-          throw new Error(`Database schema error: ${insertError.message}. Please check table structure matches expected schema.`)
-        }
-
-        throw insertError
-      }
-
-      // Log audit entry
-      await logAuditAction({
-        action: 'create',
-        license_token: token,
-        performed_by: user.value?.email || null,
-        source: 'admin_panel',
-        details: 'License token created',
-      })
+      if (insertError)
+        throw new Error('License creation failed. Check admin access and database migrations.')
 
       // Refresh licenses
       await fetchLicenses()
@@ -339,17 +248,7 @@ export function useAdminLicenses() {
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to create license'
       error.value = errorMessage
-      console.error('Error creating license:', err)
-      
-      // Provide more specific error messages
-      if (errorMessage.includes('permission') || errorMessage.includes('RLS') || errorMessage.includes('policy')) {
-        error.value = 'Permission denied. Please check RLS policies allow INSERT on license_tokens table for authenticated admins.'
-      } else if (errorMessage.includes('duplicate') || errorMessage.includes('unique')) {
-        error.value = 'License token already exists. Please try generating again.'
-      } else {
-        error.value = `Failed to create license: ${errorMessage}`
-      }
-      
+
       return { success: false, error: error.value }
     } finally {
       loading.value = false
@@ -363,8 +262,7 @@ export function useAdminLicenses() {
     try {
       await navigator.clipboard.writeText(token)
       return { success: true }
-    } catch (err) {
-      console.error('Failed to copy token:', err)
+    } catch {
       return { success: false, error: 'Failed to copy token' }
     }
   }
@@ -425,4 +323,3 @@ export function useAdminLicenses() {
     setRowsPerPage,
   }
 }
-

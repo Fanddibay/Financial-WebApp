@@ -41,11 +41,6 @@ export const usePocketStore = defineStore('pocket', () => {
     return updated
   }
 
-  function deletePocket(id: string) {
-    pocketService.deletePocket(id)
-    pockets.value = pocketService.getAllPockets()
-  }
-
   return {
     pockets,
     mainPocket,
@@ -55,6 +50,5 @@ export const usePocketStore = defineStore('pocket', () => {
     getPocketById,
     createPocket,
     updatePocket,
-    deletePocket,
   }
 })

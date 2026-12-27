@@ -18,20 +18,4 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_performed_by ON audit_logs(performed_b
 -- Enable Row Level Security
 ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 
--- Policy: Allow admins to read audit logs
--- Note: This assumes admins are authenticated via Supabase Auth
--- You may need to adjust this based on your RLS setup
-CREATE POLICY "Allow SELECT on audit_logs for authenticated admins"
-ON audit_logs
-FOR SELECT
-TO authenticated
-USING (true); -- In production, add admin role check here
-
--- Policy: Allow insert for admin panel and webhooks
--- Note: Webhooks use service role, so they bypass RLS
-CREATE POLICY "Allow INSERT on audit_logs for authenticated admins"
-ON audit_logs
-FOR INSERT
-TO authenticated
-WITH CHECK (true); -- In production, add admin role check here
-
+-- Access is granted only by 20261225000000_secure_licenses.sql.

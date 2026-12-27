@@ -1,5 +1,8 @@
+import { localDate, isBookDate } from '@/utils/localDate'
+import { MAIN_POCKET_ID, getPocketById } from './pocketService'
+import { keys, readList } from './storage'
 import type { RecurringTransaction, RecurringFrequency } from '@/types/recurring'
-import { transactionService } from '@/services/transactionService'
+import { changeLedger, newEntry, computePocketBalances } from '@/services/transactionService'
 
 const STORAGE_KEY = 'financial_tracker_recurring'
 
@@ -8,100 +11,70 @@ function generateId(): string {
 }
 
 function getRecurrings(): RecurringTransaction[] {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    const parsed = stored ? JSON.parse(stored) : []
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
+  return readList<RecurringTransaction>(STORAGE_KEY)
 }
 
 function saveRecurrings(items: RecurringTransaction[]): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(items))
 }
 
-function parseDate(d: string): Date {
-  const [y, m, day] = d.split('-').map(Number)
-  return new Date(y!, m! - 1, day!)
+function monthlyDate(start: string, year: number, month: number) {
+  const last = new Date(year, month + 1, 0).getDate()
+  return localDate(new Date(year, month, Math.min(Number(start.slice(8)), last)))
 }
 
-function toDateKey(d: Date): string {
-  return d.toISOString().split('T')[0]!
-}
-
-/**
- * Check if a recurring item is due today (and not yet generated today).
- */
 export function isDueToday(item: RecurringTransaction): boolean {
-  const today = new Date()
-  const todayKey = toDateKey(today)
-  const startDate = parseDate(item.start_date)
-
-  if (startDate > today) return false
-  if (!item.is_active) return false
-
-  const lastGen = item.last_generated_at ? parseDate(item.last_generated_at) : null
-  if (lastGen && toDateKey(lastGen) === todayKey) return false
-
-  switch (item.frequency) {
-    case 'daily':
-      return true
-    case 'weekly': {
-      const msPerDay = 24 * 60 * 60 * 1000
-      const daysSinceStart = Math.floor((today.getTime() - startDate.getTime()) / msPerDay)
-      return daysSinceStart % 7 === 0
-    }
-    case 'monthly':
-      return today.getDate() === startDate.getDate()
-    case 'custom': {
-      const interval = item.custom_interval_days ?? 1
-      const msPerDay = 24 * 60 * 60 * 1000
-      const daysSinceStart = Math.floor((today.getTime() - startDate.getTime()) / msPerDay)
-      return daysSinceStart >= 0 && daysSinceStart % interval === 0
-    }
-    default:
-      return false
+  const now = new Date()
+  const today = localDate(now)
+  if (
+    !item.is_active ||
+    !isBookDate(item.start_date) ||
+    item.start_date > today ||
+    (item.last_generated_at && item.last_generated_at >= today)
+  )
+    return false
+  if (item.frequency === 'monthly') {
+    return monthlyDate(item.start_date, now.getFullYear(), now.getMonth()) === today
   }
+  const interval =
+    item.frequency === 'weekly' ? 7 : item.frequency === 'daily' ? 1 : item.custom_interval_days
+  const days = (Date.parse(today) - Date.parse(item.start_date)) / 86400000
+  return !!interval && interval > 0 && days % interval === 0
 }
 
-/**
- * Compute next scheduled date for display.
- */
 export function getNextScheduledDate(item: RecurringTransaction): string {
-  const today = new Date()
-  const todayKey = toDateKey(today)
-  const startDate = parseDate(item.start_date)
+  const today = localDate()
+  if (today < item.start_date) return item.start_date
+  if (isDueToday(item)) return today
+  const base = new Date(today + 'T12:00:00')
+  if (item.frequency === 'monthly') {
+    const thisMonth = monthlyDate(item.start_date, base.getFullYear(), base.getMonth())
+    return thisMonth > today
+      ? thisMonth
+      : monthlyDate(item.start_date, base.getFullYear(), base.getMonth() + 1)
+  }
+  const interval =
+    item.frequency === 'weekly'
+      ? 7
+      : item.frequency === 'daily'
+        ? 1
+        : item.custom_interval_days || 1
+  const days = (Date.parse(today) - Date.parse(item.start_date)) / 86400000
+  base.setDate(base.getDate() + interval - (days % interval))
+  return localDate(base)
+}
 
-  if (!item.is_active) return todayKey
-
-  const lastGen = item.last_generated_at ? parseDate(item.last_generated_at) : null
-  const base = lastGen ?? startDate
-
-  switch (item.frequency) {
-    case 'daily': {
-      const next = new Date(base)
-      next.setDate(next.getDate() + 1)
-      return toDateKey(next)
-    }
-    case 'weekly': {
-      const next = new Date(base)
-      next.setDate(next.getDate() + 7)
-      return toDateKey(next)
-    }
-    case 'monthly': {
-      const next = new Date(base)
-      next.setMonth(next.getMonth() + 1)
-      return toDateKey(next)
-    }
-    case 'custom': {
-      const interval = item.custom_interval_days ?? 1
-      const next = new Date(base)
-      next.setDate(next.getDate() + interval)
-      return toDateKey(next)
-    }
-    default:
-      return todayKey
+function validateSchedule(item: RecurringTransaction) {
+  if (
+    !Number.isSafeInteger(item.amount) ||
+    item.amount <= 0 ||
+    !isBookDate(item.start_date) ||
+    (item.frequency === 'custom' &&
+      (!Number.isSafeInteger(item.custom_interval_days) ||
+        Number(item.custom_interval_days) < 1)) ||
+    (item.pocket_id !== MAIN_POCKET_ID && !getPocketById(item.pocket_id))
+  ) {
+    throw new Error('Periksa nominal, tanggal, interval dan kantong jadwal.')
   }
 }
 
@@ -138,12 +111,28 @@ export const recurringService = {
       created_at: now,
     }
     const list = getRecurrings()
+    validateSchedule(item)
     list.push(item)
     saveRecurrings(list)
     return item
   },
 
-  update(id: string, updates: Partial<Pick<RecurringTransaction, 'name' | 'amount' | 'type' | 'pocket_id' | 'frequency' | 'custom_interval_days' | 'start_date' | 'is_active'>>): RecurringTransaction {
+  update(
+    id: string,
+    updates: Partial<
+      Pick<
+        RecurringTransaction,
+        | 'name'
+        | 'amount'
+        | 'type'
+        | 'pocket_id'
+        | 'frequency'
+        | 'custom_interval_days'
+        | 'start_date'
+        | 'is_active'
+      >
+    >,
+  ): RecurringTransaction {
     const list = getRecurrings()
     const idx = list.findIndex((r) => r.id === id)
     if (idx === -1) throw new Error('Recurring not found')
@@ -152,10 +141,11 @@ export const recurringService = {
       ...existing,
       ...updates,
       custom_interval_days:
-        updates.frequency === 'custom'
+        (updates.frequency ?? existing.frequency) === 'custom'
           ? (updates.custom_interval_days ?? existing.custom_interval_days ?? 7)
           : null,
     }
+    validateSchedule(updated)
     list[idx] = updated
     saveRecurrings(list)
     return updated
@@ -174,29 +164,61 @@ export const recurringService = {
     saveRecurrings(list)
   },
 
-  async processDueItems(
-    onGenerated?: (name: string) => void,
-  ): Promise<{ count: number; names: string[] }> {
-    const items = getRecurrings().filter(isDueToday)
-    const today = toDateKey(new Date())
+  async processDueItems(onGenerated?: (name: string) => void) {
     const names: string[] = []
-
-    for (const item of items) {
-      await transactionService.create({
-        type: item.type,
-        amount: item.amount,
-        description: item.name,
-        category: item.type === 'income' ? 'salary' : 'food',
-        date: today,
-        pocketId: item.pocket_id,
-        referenceType: 'recurring',
-        referenceId: item.id,
+    const skipped: string[] = []
+    if (getRecurrings().some(isDueToday)) {
+      await changeLedger((rows, related) => {
+        const items = getRecurrings()
+        const today = localDate()
+        const balances = computePocketBalances(rows)
+        // Older clients used UTC for the book date, even after local midnight.
+        const posted = new Set(
+          rows
+            .filter(
+              (t) =>
+                t.referenceType === 'recurring' &&
+                (t.date.slice(0, 10) === today || localDate(new Date(t.createdAt)) === today),
+            )
+            .map((t) => t.referenceId),
+        )
+        // Same-day deposits can fund scheduled expenses, regardless of creation order.
+        const due = items
+          .filter(isDueToday)
+          .sort((a, b) => Number(a.type === 'expense') - Number(b.type === 'expense'))
+        for (const item of due) {
+          if (!posted.has(item.id)) {
+            if (item.pocket_id !== MAIN_POCKET_ID && !getPocketById(item.pocket_id)) {
+              skipped.push(item.name)
+              continue
+            }
+            const balance = balances[item.pocket_id] ?? 0
+            if (item.type === 'expense' && item.amount > balance) {
+              skipped.push(item.name)
+              continue
+            }
+            const entry = newEntry({
+              type: item.type,
+              amount: item.amount,
+              description: item.name,
+              category: item.type === 'income' ? 'Gaji' : 'Lainnya',
+              date: today,
+              pocketId: item.pocket_id,
+              referenceType: 'recurring',
+              referenceId: item.id,
+            })
+            rows.push(entry)
+            balances[item.pocket_id] =
+              balance + (item.type === 'expense' ? -item.amount : item.amount)
+            names.push(item.name)
+            posted.add(item.id)
+          }
+          item.last_generated_at = today
+        }
+        related[keys.recurring] = JSON.stringify(items)
       })
-      recurringService.setLastGenerated(item.id, today)
-      names.push(item.name)
-      onGenerated?.(item.name)
     }
-
-    return { count: items.length, names }
+    names.forEach((name) => onGenerated?.(name))
+    return { count: names.length, names, skipped }
   },
 }

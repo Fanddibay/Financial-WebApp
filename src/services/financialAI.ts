@@ -94,7 +94,8 @@ export function analyzeFinancialData(transactions: Transaction[]): FinancialAnal
   const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1)
 
   transactions.forEach((t) => {
-    const date = new Date(t.date)
+    if (t.type==='transfer') return
+    const date = new Date(t.date.slice(0,10)+'T00:00:00')
     if (date >= sixMonthsAgo) {
       const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
       const existing = monthlyMap.get(monthKey) || { income: 0, expenses: 0 }
@@ -121,7 +122,8 @@ export function analyzeFinancialData(transactions: Transaction[]): FinancialAnal
   const fourWeeksAgo = new Date(now.getTime() - 28 * 24 * 60 * 60 * 1000)
 
   transactions.forEach((t) => {
-    const date = new Date(t.date)
+    if (t.type==='transfer') return
+    const date = new Date(t.date.slice(0,10)+'T00:00:00')
     if (date >= fourWeeksAgo) {
       const weekStart = new Date(date)
       weekStart.setDate(date.getDate() - date.getDay())
@@ -203,13 +205,10 @@ export class LocalFinancialAI {
    * @param locale User's language preference ('id' | 'en')
    */
   async processMessage(message: string, locale: 'id' | 'en' = 'id'): Promise<string> {
-    // Simulate thinking delay for better UX
-    await new Promise((resolve) => setTimeout(resolve, 800))
-
     const lowerMessage = message.toLowerCase().trim()
 
     // Greetings
-    if (this.matches(lowerMessage, ['halo', 'hello', 'hi', 'hai', 'selamat'])) {
+    if (/^(hal+o|hello|hi|hai|selamat (pagi|siang|sore|malam))([,!. ]+minfan)?[!. ]*$/.test(lowerMessage)) {
       return this.getGreeting(locale)
     }
 
@@ -224,54 +223,22 @@ export class LocalFinancialAI {
       return this.getGeneralFinanceTip('saving', locale)
     }
 
-    // Spending health
-    if (this.matches(lowerMessage, ['sehat', 'healthy', 'baik', 'bagus', 'spending healthy'])) {
-      return this.analyzeSpendingHealth(locale)
-    }
-
-    // Balance questions
-    if (this.matches(lowerMessage, ['saldo', 'balance', 'sisa', 'sisa uang', 'berapa sisa'])) {
-      return this.getBalanceInsight(locale)
-    }
-
-    // Income vs expense
-    if (this.matches(lowerMessage, ['pendapatan', 'income', 'pengeluaran', 'expense', 'pendapatan vs', 'income vs'])) {
-      return this.compareIncomeExpense(locale)
-    }
-
-    // Savings potential
-    if (this.matches(lowerMessage, ['tabungan', 'saving', 'hemat', 'save', 'potensi tabung', 'bisa hemat'])) {
-      return this.analyzeSavingsPotential(locale)
-    }
-
-    // Category analysis
-    if (this.matches(lowerMessage, ['kategori', 'category', 'pengeluaran terbanyak', 'spending terbanyak', 'top spending'])) {
-      return this.analyzeTopCategories(locale)
-    }
-
-    // Overspending detection
-    if (this.matches(lowerMessage, ['boros', 'overspending', 'terlalu banyak', 'kebanyakan', 'berlebihan', 'dimana boros'])) {
-      return this.detectOverspending(locale)
-    }
-
-    // Monthly summary
-    if (this.matches(lowerMessage, ['bulanan', 'monthly', 'bulan ini', 'this month', 'ringkasan bulan'])) {
-      return this.getMonthlySummary(locale)
-    }
-
-    // Weekly summary
-    if (this.matches(lowerMessage, ['mingguan', 'weekly', 'minggu ini', 'this week', 'ringkasan minggu'])) {
-      return this.getWeeklySummary(locale)
-    }
-
-    // Where to save
-    if (this.matches(lowerMessage, ['dimana hemat', 'where save', 'dimana bisa hemat', 'where can save', 'tips hemat'])) {
-      return this.suggestSavings(locale)
-    }
-
-    // General advice
-    if (this.matches(lowerMessage, ['saran', 'advice', 'tips', 'rekomendasi', 'suggestion'])) {
-      return this.getGeneralAdvice(locale)
+    // Investment goals: return, investasi
+    if (
+      this.matches(lowerMessage, [
+        'investasi',
+        'investment',
+        'return investasi',
+        'investment return',
+        'goal investasi',
+        'investment goal',
+        'simulasi return',
+        'return simulasi',
+        'pertumbuhan investasi',
+        'investment growth',
+      ])
+    ) {
+      return this.getInvestmentGoalsInfo(locale)
     }
 
     // Goal-related: list, progress, target, tabungan goal
@@ -308,7 +275,6 @@ export class LocalFinancialAI {
         'semua saldo',
         'total harta',
         'total uang',
-        'berapa total',
         'aset saya',
         'my assets',
         'total saya',
@@ -335,22 +301,54 @@ export class LocalFinancialAI {
       return this.getPocketsSummary(locale)
     }
 
-    // Investment goals: return, investasi
-    if (
-      this.matches(lowerMessage, [
-        'investasi',
-        'investment',
-        'return investasi',
-        'investment return',
-        'goal investasi',
-        'investment goal',
-        'simulasi return',
-        'return simulasi',
-        'pertumbuhan investasi',
-        'investment growth',
-      ])
-    ) {
-      return this.getInvestmentGoalsInfo(locale)
+    // Spending health
+    if (this.matches(lowerMessage, ['sehat', 'kesehatan', 'health', 'healthy', 'baik', 'bagus', 'spending healthy'])) {
+      return this.analyzeSpendingHealth(locale)
+    }
+
+    // Balance questions
+    if (this.matches(lowerMessage, ['saldo', 'balance', 'sisa', 'sisa uang', 'berapa sisa'])) {
+      return this.getBalanceInsight(locale)
+    }
+
+    // Category analysis
+    if (this.matches(lowerMessage, ['kategori', 'category', 'pengeluaran terbesar', 'pengeluaran terbanyak', 'spending terbanyak', 'top spending'])) {
+      return this.analyzeTopCategories(locale)
+    }
+
+    // Income vs expense
+    if (this.matches(lowerMessage, ['pendapatan', 'income', 'pengeluaran', 'expense', 'pendapatan vs', 'income vs'])) {
+      return this.compareIncomeExpense(locale)
+    }
+
+    // Savings potential
+    if (this.matches(lowerMessage, ['tabungan', 'saving', 'hemat', 'save', 'potensi tabung', 'bisa hemat'])) {
+      return this.analyzeSavingsPotential(locale)
+    }
+
+    // Overspending detection
+    if (this.matches(lowerMessage, ['boros', 'overspending', 'terlalu banyak', 'kebanyakan', 'berlebihan', 'dimana boros'])) {
+      return this.detectOverspending(locale)
+    }
+
+    // Monthly summary
+    if (this.matches(lowerMessage, ['bulanan', 'monthly', 'bulan ini', 'this month', 'ringkasan bulan'])) {
+      return this.getMonthlySummary(locale)
+    }
+
+    // Weekly summary
+    if (this.matches(lowerMessage, ['mingguan', 'weekly', 'minggu ini', 'this week', 'ringkasan minggu'])) {
+      return this.getWeeklySummary(locale)
+    }
+
+    // Where to save
+    if (this.matches(lowerMessage, ['dimana hemat', 'where save', 'dimana bisa hemat', 'where can save', 'tips hemat'])) {
+      return this.suggestSavings(locale)
+    }
+
+    // General advice
+    if (this.matches(lowerMessage, ['saran', 'advice', 'tips', 'rekomendasi', 'suggestion'])) {
+      return this.getGeneralAdvice(locale)
     }
 
     // App features / what can you do / bantuan
@@ -916,17 +914,14 @@ export class LocalFinancialAI {
         ? 'You don\'t have any pockets yet. Create pockets in the app (Pockets → Create) to organize your money (e.g. spending, savings).'
         : 'Anda belum punya kantong. Buat kantong di aplikasi (Kantong → Buat) untuk mengatur uang (misal: belanja, tabungan).'
     }
-    const title = locale === 'en' ? '💼 **Your Pockets:**\n\n' : '💼 **Kantong Anda:**\n\n'
-    let response = title
-    pockets.forEach((p) => {
-      response += `• **${p.name}**: ${formatIDR(p.balance)}\n`
-    })
-    const total = pockets.reduce((s, p) => s + p.balance, 0)
-    response += '\n' + (locale === 'en' ? `**Total:** ${formatIDR(total)}` : `**Total:** ${formatIDR(total)}`)
-    response += '\n\n' + (locale === 'en'
-      ? '💡 Goals (tabungan/investasi) ada di tab Goal di halaman yang sama.'
-      : '💡 Goal (tabungan/investasi) ada di tab Goal di halaman yang sama.')
-    return response
+    const total = pockets.reduce((sum, p) => sum + p.balance, 0)
+    return [
+      locale === 'en' ? '**Pocket balances**' : '**Saldo kantong**',
+      ...pockets.map(p => p.name + ' · ' + formatIDR(p.balance)),
+      '',
+      '**Total** ' + formatIDR(total),
+      locale === 'en' ? 'Money in goals is listed separately.' : 'Dana di target tabungan dihitung terpisah.',
+    ].join('\n')
   }
 
   private getInvestmentGoalsInfo(locale: 'id' | 'en' = 'id'): string {
@@ -1131,7 +1126,7 @@ export class LocalFinancialAI {
       'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
       'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
     ]
-    return `${monthNames[parseInt(month) - 1]} ${year}`
+    return `${monthNames[parseInt(month ?? "0") - 1]} ${year}`
   }
 }
 

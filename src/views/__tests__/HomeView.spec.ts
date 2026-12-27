@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import i18n from '@/i18n'
 import HomeView from '../HomeView.vue'
+import { useProfileStore } from '@/stores/profile'
 
 const router = createRouter({
   history: createMemoryHistory(),
@@ -26,6 +27,26 @@ describe('HomeView', () => {
 
     // Home shows total balance label (ID: "Total Saldo", EN: "Total Balance")
     expect(wrapper.text()).toMatch(/Total Saldo|Total Balance/)
+    wrapper.unmount()
+  })
+
+  it('keeps the daily totals private until the balance is revealed', async () => {
+    const pinia = createPinia()
+    const store = useProfileStore(pinia)
+    store.profile.showBalance = false
+    const wrapper = mount(HomeView, {
+      global: {
+        plugins: [pinia, i18n, router],
+        stubs: { WeeklyTransactionsBarChart: true },
+      },
+    })
+    const card = wrapper.get('[role="region"]')
+    expect(card.text()).not.toContain('Rp 0')
+    expect(card.text().match(/Rp •+/g)).toHaveLength(3)
+    await card.get('button').trigger('click')
+    expect(card.text().match(/Rp 0/g)).toHaveLength(3)
+    await card.get('button').trigger('click')
+    expect(card.text().match(/Rp •+/g)).toHaveLength(3)
+    wrapper.unmount()
   })
 })
-

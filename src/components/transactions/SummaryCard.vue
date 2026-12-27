@@ -1,79 +1,39 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import type { TransactionSummary } from '@/types/transaction'
-import BaseCard from '@/components/ui/BaseCard.vue'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import { ArrowDownLeft, ArrowUpRight } from '@lucide/vue'
 import { formatIDR } from '@/utils/currency'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-
-interface Props {
-    summary: TransactionSummary
-}
-
-const props = defineProps<Props>()
-
-const formattedIncome = computed(() => {
-    return formatIDR(props.summary.totalIncome)
-})
-
-const formattedExpenses = computed(() => {
-    return formatIDR(props.summary.totalExpenses)
-})
-
-const formattedBalance = computed(() => {
-    return formatIDR(props.summary.balance)
-})
+defineProps<{ summary: TransactionSummary }>()
 </script>
 
 <template>
-    <div class="grid gap-4 sm:grid">
-        <BaseCard>
-            <div class="flex items-center gap-3">
-                <div class="flex h-12 w-12 items-center justify-center rounded-lg bg-green-100 text-green-700">
-                    <font-awesome-icon :icon="['fas', 'arrow-up']" class="text-xl" />
-                </div>
-                <div>
-                    <p class="text-sm text-slate-600 dark:text-slate-400">{{ t('dashboard.totalIncome') }}</p>
-                    <p class="text-xl font-bold text-green-700 dark:text-green-400">{{ formattedIncome }}</p>
-                    <p class="text-xs text-slate-500 dark:text-slate-400">{{ summary.incomeCount }} {{ t('dashboard.transactions') }}</p>
-                </div>
-            </div>
-        </BaseCard>
-
-        <BaseCard>
-            <div class="flex items-center gap-3">
-                <div class="flex h-12 w-12 items-center justify-center rounded-lg bg-red-100 text-red-700">
-                    <font-awesome-icon :icon="['fas', 'arrow-down']" class="text-xl" />
-                </div>
-                <div>
-                    <p class="text-sm text-slate-600 dark:text-slate-400">{{ t('dashboard.totalExpense') }}</p>
-                    <p class="text-xl font-bold text-red-700 dark:text-red-400">{{ formattedExpenses }}</p>
-                    <p class="text-xs text-slate-500 dark:text-slate-400">{{ summary.expenseCount }} {{ t('dashboard.transactions') }}</p>
-                </div>
-            </div>
-        </BaseCard>
-
-        <BaseCard>
-            <div class="flex items-center gap-3">
-                <div :class="[
-                    'flex h-12 w-12 items-center justify-center rounded-lg',
-                    summary.balance >= 0 ? 'bg-blue-100 text-blue-700' : 'bg-orange-100 text-orange-700',
-                ]">
-                    <font-awesome-icon :icon="['fas', 'wallet']" class="text-xl" />
-                </div>
-                <div>
-                    <p class="text-sm text-slate-600 dark:text-slate-400">{{ t('dashboard.balance') }}</p>
-                    <p :class="[
-                        'text-xl font-bold',
-                        summary.balance >= 0 ? 'text-blue-700 dark:text-blue-400' : 'text-orange-700 dark:text-orange-400',
-                    ]">
-                        {{ formattedBalance }}
-                    </p>
-                    <p class="text-xs text-slate-500 dark:text-slate-400">{{ t('dashboard.netAmount') }}</p>
-                </div>
-            </div>
-        </BaseCard>
+  <section class="summary engraved" aria-live="polite">
+    <p class="text-sm font-semibold">{{ t('mobile.balanceNote') }}</p>
+    <p :key="summary.balance" class="money-figure money-reveal mt-1" :class="{negative: summary.balance < 0}">
+      {{ formatIDR(summary.balance) }}
+    </p>
+    <div class="flows">
+      <div>
+        <p><ArrowDownLeft :size="16" />{{ t('transaction.incomeLabel') }}</p>
+        <strong>{{ formatIDR(summary.totalIncome) }}</strong>
+        {{ t('mobile.entries',{count:summary.incomeCount}) }}
+      </div>
+      <div>
+        <p><ArrowUpRight :size="16" />{{ t('transaction.expenseLabel') }}</p>
+        <strong>{{ formatIDR(summary.totalExpenses) }}</strong>
+        {{ t('mobile.entries',{count:summary.expenseCount}) }}
+      </div>
     </div>
+  </section>
 </template>
+
+<style scoped>
+.summary { padding:clamp(18px,5vw,28px); border-radius:24px; background:linear-gradient(120deg,#f7eadc,#ebcfb2); color:#281b12 }
+.negative { color:#922c1f }
+.flows { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:18px;color:#624732;font-size:12px;gap:10px }
+.flows p {display:flex;align-items:center;gap:4px;font-weight:600}
+.flows > div+div {border-left:1px solid #654a3645;padding-left:clamp(10px,3vw,26px)}
+.flows strong {display:block;margin-block:3px;font-size:clamp(14px,4vw,21px);font-variant-numeric:tabular-nums;color:#281b12;letter-spacing:-.03em;overflow-wrap:anywhere}
+</style>

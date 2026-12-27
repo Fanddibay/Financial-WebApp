@@ -69,11 +69,11 @@ function handleGenerateNew() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-50 pb-20 dark:bg-slate-900">
+  <div class="admin-page admin-form reveal-section">
     <!-- Header -->
     <div
-      class="sticky top-0 z-10 border-b border-slate-200 bg-white/80 backdrop-blur dark:border-slate-700 dark:bg-slate-900/80">
-      <div class="mx-auto max-w-[430px] px-4 py-4">
+      class="admin-heading">
+      <div class="admin-section">
         <h1 class="text-2xl font-bold text-slate-900 dark:text-slate-100">
           Add License
         </h1>
@@ -84,7 +84,7 @@ function handleGenerateNew() {
     </div>
 
     <!-- Content -->
-    <div class="mx-auto max-w-[430px] px-4 py-6">
+    <div class="admin-section">
       <!-- Error State -->
       <div v-if="error"
         class="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/20">
@@ -97,18 +97,12 @@ function handleGenerateNew() {
         </div>
         <div v-if="error.includes('permission') || error.includes('RLS') || error.includes('policy')"
           class="mt-3 rounded border border-red-300 bg-red-100 p-3 dark:border-red-700 dark:bg-red-900/30">
-          <p class="mb-2 text-xs font-medium text-red-900 dark:text-red-200">Quick Fix:</p>
-          <ol class="ml-4 list-decimal space-y-1 text-xs text-red-800 dark:text-red-300">
-            <li>Go to Supabase Dashboard → Table Editor → license_tokens</li>
-            <li>Check RLS Policies tab</li>
-            <li>Ensure there's a policy allowing INSERT for authenticated users</li>
-            <li>Policy should allow: INSERT operation for authenticated role</li>
-          </ol>
+          <p class="text-sm">Check your administrator access and ask the project owner to review the license service permissions.</p>
         </div>
       </div>
 
       <!-- Before Generation -->
-      <div v-if="!generatedToken" class="flex flex-col items-center justify-center py-12">
+      <div v-if="!generatedToken" class="card engraved flex flex-col items-center justify-center text-center py-10">
         <div class="mb-8 flex h-20 w-20 items-center justify-center rounded-full bg-brand/10 dark:bg-brand/20">
           <FontAwesomeIcon :icon="['fas', 'key']" class="text-3xl text-brand dark:text-brand" />
         </div>
@@ -117,8 +111,7 @@ function handleGenerateNew() {
           Generate License Token
         </h2>
         <p class="mb-8 text-center text-sm text-slate-600 dark:text-slate-400">
-          Click the button below to generate a new UUID-based license token. The token will be created in inactive
-          status and can be activated immediately.
+          New licenses start inactive. Copy the token and activate it when ready.
         </p>
 
         <BaseButton variant="primary" size="lg" :loading="loading" :disabled="loading" @click="handleGenerateToken"

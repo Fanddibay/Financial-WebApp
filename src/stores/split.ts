@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { Split, SplitParticipant } from '@/types/split'
+import type { Split } from '@/types/split'
 import {
   splitService,
   computeFinalTotal,
@@ -20,116 +20,35 @@ export const useSplitStore = defineStore('split', () => {
     splits.value = splitService.getAll()
   }
 
-  async function createSplitItemized(
-    placeName: string,
-    items: import('@/types/split').SplitItem[],
-    participantNames: { name: string; isMe?: boolean }[],
-    taxPercent: number,
-    servicePercent: number,
-    excludeServiceForMe: boolean,
-    pocketId: string,
-    splitTaxAndServiceEqually = false,
-  ): Promise<Split> {
+  async function write<T>(operation: () => Promise<T>, updateLedger = true) {
+    if (loading.value) throw new Error('SPLIT_BUSY')
     loading.value = true
     error.value = null
     try {
-      const split = await splitService.createItemized(
-        placeName,
-        items,
-        participantNames,
-        taxPercent,
-        servicePercent,
-        excludeServiceForMe,
-        pocketId,
-        splitTaxAndServiceEqually,
-      )
-      splits.value = splitService.getAll()
-      await txStore.fetchTransactions()
-      return split
+      const result = await operation()
+      fetchSplits()
+      if (updateLedger) await txStore.fetchTransactions()
+      return result
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal membuat patungan'
+      error.value = err instanceof Error ? err.message : 'Gagal menyimpan patungan'
+      if (error.value === 'STALE_SPLIT') fetchSplits()
       throw err
     } finally {
       loading.value = false
     }
   }
 
-  async function createSplit(
-    placeName: string,
-    totalBill: number,
-    taxPercent: number,
-    servicePercent: number,
-    excludeServiceForMe: boolean,
-    participants: SplitParticipant[],
-    pocketId: string,
-  ): Promise<Split> {
-    loading.value = true
-    error.value = null
-    try {
-      const split = await splitService.create(
-        placeName,
-        totalBill,
-        taxPercent,
-        servicePercent,
-        excludeServiceForMe,
-        participants,
-        pocketId,
-      )
-      splits.value = splitService.getAll()
-      await txStore.fetchTransactions()
-      return split
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal membuat patungan'
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
-
-  async function updateSplit(
-    id: string,
-    updates: {
-      place_name?: string
-      total_bill?: number
-      tax_percent?: number
-      service_percent?: number
-      exclude_service_for_me?: boolean
-      split_tax_service_equally?: boolean
-      participants?: SplitParticipant[]
-      items?: import('@/types/split').SplitItem[]
-      participantNames?: { name: string; isMe?: boolean }[]
-      pocket_id?: string
-    },
-  ): Promise<Split> {
-    loading.value = true
-    error.value = null
-    try {
-      const updated = await splitService.update(id, updates)
-      splits.value = splitService.getAll()
-      await txStore.fetchTransactions()
-      return updated
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal memperbarui patungan'
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
-
-  async function deleteSplit(id: string): Promise<void> {
-    loading.value = true
-    error.value = null
-    try {
-      await splitService.delete(id)
-      splits.value = splitService.getAll()
-      await txStore.fetchTransactions()
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal menghapus patungan'
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
+  const saveBill = (...args: Parameters<typeof splitService.save>) =>
+    write(() => splitService.save(...args))
+  const createSplitItemized = (...args: Parameters<typeof splitService.createItemized>) =>
+    write(() => splitService.createItemized(...args))
+  const createSplit = (...args: Parameters<typeof splitService.create>) =>
+    write(() => splitService.create(...args))
+  const updateSplit = (...args: Parameters<typeof splitService.update>) =>
+    write(() => splitService.update(...args))
+  const deleteSplit = (id: string) => write(() => splitService.delete(id))
+  const setPayment = (...args: Parameters<typeof splitService.setPayment>) =>
+    write(() => splitService.setPayment(...args), false)
 
   function getSplitById(id: string): Split | null {
     return splitService.getById(id)
@@ -140,6 +59,8 @@ export const useSplitStore = defineStore('split', () => {
     loading,
     error,
     fetchSplits,
+    saveBill,
+    setPayment,
     createSplit,
     createSplitItemized,
     updateSplit,

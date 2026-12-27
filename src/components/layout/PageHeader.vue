@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
+import { ArrowLeft } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 
-defineProps<{
+const props = defineProps<{
   title: string
   subtitle?: string
   showBack?: boolean
+  onBack?: () => void
 }>()
 
 defineSlots<{
@@ -17,24 +18,25 @@ const { t } = useI18n()
 const router = useRouter()
 
 function goBack() {
-  router.back()
+  if (props.onBack) return props.onBack()
+  if (window.history.state?.back) router.back()
+  else router.push('/')
 }
 </script>
 
 <template>
-  <header
-    class="fixed left-0 right-0 top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
-    <div class="mx-auto flex max-w-[430px] items-center gap-3 px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-4">
+  <header class="page-heading">
+    <div class="flex items-center gap-2 sm:gap-3">
       <button v-if="showBack" type="button"
-        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+        class="flex h-11 w-11 shrink-0 border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
         :aria-label="t('nav.back')" @click="goBack">
-        <font-awesome-icon :icon="['fas', 'chevron-left']" class="h-5 w-5" />
+        <ArrowLeft :size="21" />
       </button>
       <div class="min-w-0 flex-1">
-        <h1 class="truncate text-xl font-bold text-slate-900 dark:text-slate-100">
+        <h1 class="text-xl font-bold text-slate-900 dark:text-slate-100">
           {{ title }}
         </h1>
-        <p v-if="subtitle" class="mt-0.5 truncate text-sm text-slate-500 dark:text-slate-400">
+        <p v-if="subtitle" class="mt-1 text-sm text-slate-500 dark:text-slate-400">
           {{ subtitle }}
         </p>
       </div>

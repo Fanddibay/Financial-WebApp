@@ -1,3 +1,5 @@
+import { readRupiah } from './transactionEntry'
+import { isBookDate, localDate } from '@/utils/localDate'
 import type { TransactionFormData } from '@/types/transaction'
 
 /**
@@ -20,8 +22,8 @@ export interface TextParseResult {
  * Get today's date string in YYYY-MM-DD format
  */
 function getTodayDateString(): string {
-  const parts = new Date().toISOString().split('T')
-  return parts[0] || ''
+  const dateKey = localDate(new Date())
+  return dateKey
 }
 
 /**
@@ -30,325 +32,179 @@ function getTodayDateString(): string {
 function getYesterdayDateString(): string {
   const yesterday = new Date()
   yesterday.setDate(yesterday.getDate() - 1)
-  const parts = yesterday.toISOString().split('T')
-  return parts[0] || ''
+  const dateKey = localDate(yesterday)
+  return dateKey
 }
 
-/**
- * Multiplier words for Indonesian currency
- * Used for both parsing amounts and cleaning descriptions
- */
-const MULTIPLIER_WORDS = {
-  ribu: ['ribu', 'rb', 'k', 'rebu'],
-  juta: ['juta', 'jt', 'm', 'jut'],
-  milyar: ['milyar', 'miliar', 'b'],
-  ratus: ['ratus', 'rts'],
-  puluh: ['puluh', 'plh']
-} as const
-
-/**
- * All multiplier word variants (for regex patterns)
- */
-const ALL_MULTIPLIER_WORDS = [
-  ...MULTIPLIER_WORDS.ribu,
-  ...MULTIPLIER_WORDS.juta,
-  ...MULTIPLIER_WORDS.milyar,
-  ...MULTIPLIER_WORDS.ratus,
-  ...MULTIPLIER_WORDS.puluh
-].join('|')
-
-/**
- * Get multiplier value from multiplier word
- */
-function getMultiplierValue(multiplier: string): number {
-  const mult = multiplier.toLowerCase()
-  if ((MULTIPLIER_WORDS.ribu as readonly string[]).includes(mult)) return 1000
-  if ((MULTIPLIER_WORDS.juta as readonly string[]).includes(mult)) return 1000000
-  if ((MULTIPLIER_WORDS.milyar as readonly string[]).includes(mult)) return 1000000000
-  if ((MULTIPLIER_WORDS.ratus as readonly string[]).includes(mult)) return 100
-  if ((MULTIPLIER_WORDS.puluh as readonly string[]).includes(mult)) return 10
-  return 1
+const datesInText =
+  /\b(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-](?:\d{4}|\d{2})|\d+\s*hari\s*(?:yang\s*)?lalu)\b/gi
+const words: Record<string, string> = {
+  seribu: '1 ribu',
+  seratus: '1 ratus',
+  sejuta: '1 juta',
+  sebelas: '11',
+  sepuluh: '10',
+  setengah: '0.5',
+  satu: '1',
+  dua: '2',
+  tiga: '3',
+  empat: '4',
+  lima: '5',
+  enam: '6',
+  tujuh: '7',
+  delapan: '8',
+  sembilan: '9',
 }
-
-/**
- * Advanced token-based parsing for natural language amounts
- * Handles: "50 ribu 500", "1 juta 200 ribu", "seratus lima puluh ribu"
- */
-function parseNaturalAmount(text: string): number {
-  const processed = text.toLowerCase()
-    .replace(/seribu/g, ' 1 ribu ')
-    .replace(/seratus/g, ' 1 ratus ')
-    .replace(/sejuta/g, ' 1 juta ')
-    .replace(/sebelas/g, ' 11 ')
-    .replace(/sepuluh/g, ' 10 ')
-    .replace(/setengah/g, ' 0.5 ')
-    .replace(/satu/g, ' 1 ')
-    .replace(/dua/g, ' 2 ')
-    .replace(/tiga/g, ' 3 ')
-    .replace(/empat/g, ' 4 ')
-    .replace(/lima/g, ' 5 ')
-    .replace(/enam/g, ' 6 ')
-    .replace(/tujuh/g, ' 7 ')
-    .replace(/delapan/g, ' 8 ')
-    .replace(/sembilan/g, ' 9 ')
-    // Normalize Indonesian numbers: 50.000 -> 50000
-    .replace(/(\d)\.(\d{3})(?!\d)/g, '$1$2')
-    .replace(/(\d),(\d)/g, '$1.$2')
-
-  // Improved regex: matches numbers or multipliers with boundaries
-  // We match multipliers that are standalone OR immediately follow a digit
-  const combinedRegex = new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(${ALL_MULTIPLIER_WORDS})?|\\b(${ALL_MULTIPLIER_WORDS})\\b`, 'gi')
-  const matches = Array.from(processed.matchAll(combinedRegex))
-
-  if (matches.length === 0) return 0
-
-  let total = 0
-  let temp = 0
-  let hasMultiplier = false
-
-  for (const match of matches) {
-    const numStr = match[1]
-    const multAfterNum = match[2]
-    const standaloneMult = match[3]
-
-    if (numStr) {
-      temp += parseFloat(numStr)
-      if (multAfterNum) {
-        hasMultiplier = true
-        const mult = getMultiplierValue(multAfterNum)
-        if (mult >= 1000) {
-          total += (temp || 1) * mult
-          temp = 0
-        } else {
-          temp = (temp || 1) * mult
-        }
-      }
-    } else if (standaloneMult) {
-      const mult = getMultiplierValue(standaloneMult)
-      if (mult >= 1000) {
-        // Only allow standalone if it's a full word (len > 1) or we have a temp
-        // This prevents single-letter matches like 'b' in 'februari'
-        if (standaloneMult.length > 1 || temp > 0) {
-          hasMultiplier = true
-          total += (temp || 1) * mult
-          temp = 0
-        }
-      } else {
-        // Minor unit (ratus, puluh)
-        if (temp > 0) {
-          hasMultiplier = true
-          temp = (temp || 1) * mult
-        }
-      }
-    }
-  }
-
-  // Require at least one multiplier to be found for natural amount logic
-  // to prevent picking up years or other standalone numbers
-  if (!hasMultiplier) return 0
-
-  total += temp
-
-  return total
+const units: Record<string, number> = {
+  ribu: 1000,
+  rb: 1000,
+  k: 1000,
+  rebu: 1000,
+  juta: 1e6,
+  jt: 1e6,
+  m: 1e6,
+  jut: 1e6,
+  milyar: 1e9,
+  miliar: 1e9,
+  b: 1e9,
+  ratus: 100,
+  rts: 100,
+  puluh: 10,
+  plh: 10,
+  belas: 1,
 }
+const wordPattern = new RegExp('\\b(' + Object.keys(words).join('|') + ')\\b', 'gi')
+const unitPattern = Object.keys(units).join('|')
+const amountToken = new RegExp(
+  '(rp\\.?\\s*)?(\\d+(?:[.,]\\d+)*)(?:\\s*(' +
+    unitPattern +
+    ')(?![a-z]))?|\\b(' +
+    unitPattern +
+    ')\\b',
+  'gi',
+)
 
-/**
- * Parse amount from text
- * Handles: "20 ribu", "20k", "Rp 20.000", "5 juta", "500rb", "Rp 5.000.000",
- *          "1 juta 520 ribu", "1juta 520rb", "2 juta 300 ribu 50 ribu", etc.
- * Priority: Multiple multipliers > Single multiplier > Currency format > Plain numbers
- */
-function parseAmount(text: string): { amount: number; confidence: 'high' | 'medium' | 'low' | 'none' } {
-  const lowerText = text.toLowerCase().trim()
+/** Only combine adjacent money tokens. Quantities, dates and words starting with k/m/b are not units. */
+function parseAmount(text: string): {
+  amount: number
+  confidence: TextParseResult['confidence']['amount']
+} {
+  const source = text
+    .toLowerCase()
+    .replace(datesInText, ' ')
+    .replace(wordPattern, (word) => words[word]!)
+  const invalid = { amount: 0, confidence: 'none' } as const
+  let amount = 0
+  let group = 0
+  let end = 0
+  let hasUnit = false
+  let explicit = false
+  let best = 0
+  let amountsFound = 0
+  let confidence: TextParseResult['confidence']['amount'] = 'none'
 
-  // Pattern 0: Natural Language / Advanced Summing (HIGHEST PRIORITY for NL)
-  // This handles: "50 ribu 500", "1 juta 500", "seratus lima puluh ribu"
-  // We check for multipliers FIRST to avoid splitting complex phrases
-  if (/(ribu|rb|k|juta|jt|m|milyar|miliar|b|seribu|sejuta|seratus)/i.test(lowerText)) {
-    const naturalAmount = parseNaturalAmount(lowerText)
-    if (naturalAmount > 100) { // Only use if substantial
-      return { amount: naturalAmount, confidence: 'high' }
+  function finish() {
+    const value = amount + group
+    const rank = hasUnit || explicit ? 3 : value >= 1000 ? 2 : 1
+    if (rank >= 2 && value > 0) amountsFound++
+    if (rank > best || (rank === best && value > result)) {
+      best = rank
+      result = value
     }
+    amount = group = 0
+    hasUnit = explicit = false
   }
 
-  // Pattern 1: Multiple multipliers (HIGHEST PRIORITY)
-  const multiplierPattern = new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*(${ALL_MULTIPLIER_WORDS})(?=\\s|$|[^\\w\\d]|\\d)`, 'gi')
-  const allMultiplierMatches = Array.from(lowerText.matchAll(multiplierPattern))
-
-  let totalAmount = 0
-  let hasValidAmount = false
-
-  if (allMultiplierMatches.length > 0) {
-    // Sort matches by position in text (left to right) to process in order
-    const sortedMatches = [...allMultiplierMatches].sort((a, b) => {
-      const aIndex = a.index ?? 0
-      const bIndex = b.index ?? 0
-      return aIndex - bIndex
-    })
-
-    // Process all multiplier matches and sum them
-    for (const match of sortedMatches) {
-      const numberStr = match[1]!.replace(/,/g, '.') // Handle comma as decimal separator
-      const number = parseFloat(numberStr)
-      const multiplier = match[2]!
-
-      if (!isNaN(number) && number > 0) {
-        const multiplierValue = getMultiplierValue(multiplier)
-        const partialAmount = Math.round(number * multiplierValue)
-
-        if (partialAmount > 0 && partialAmount <= 10000000000) {
-          totalAmount += partialAmount
-          hasValidAmount = true
-        }
-      }
-    }
-
-    // If we found multiple multipliers, return the sum (highest confidence)
-    if (hasValidAmount && sortedMatches.length > 1) {
-      if (totalAmount > 0 && totalAmount <= 10000000000) {
-        return { amount: totalAmount, confidence: 'high' }
-      }
-    }
-
-    // If only one multiplier found, use it
-    if (hasValidAmount && allMultiplierMatches.length === 1) {
-      if (totalAmount > 0 && totalAmount <= 10000000000) {
-        // Check if there's a currency format that might be more accurate
-        // Only prefer currency format if it's significantly different (more than 10%)
-        const currencyPattern = /(?:rp\s*)?(\d{1,3}(?:[.,]\d{3})+(?:\.\d{2})?)/gi
-        const currencyMatches = Array.from(lowerText.matchAll(currencyPattern))
-
-        if (currencyMatches.length > 0) {
-          // Check if currency format gives a different (and likely more accurate) result
-          let largestCurrency = 0
-          for (const currMatch of currencyMatches) {
-            const currStr = currMatch[1] as string
-            let normalized = currStr
-            if (currStr.includes('.') && currStr.split('.').length > 2) {
-              normalized = currStr.replace(/\./g, '')
-            } else {
-              normalized = currStr.replace(/[.,]/g, '')
-            }
-            const currAmount = parseFloat(normalized)
-            if (!isNaN(currAmount) && currAmount > largestCurrency) {
-              largestCurrency = currAmount
-            }
-          }
-
-          // If currency format is close to multiplier result, prefer currency (more explicit)
-          // Otherwise, use multiplier result
-          if (largestCurrency > 0 && Math.abs(largestCurrency - totalAmount) / totalAmount < 0.1) {
-            // Currency format is close, continue to currency pattern check
-          } else {
-            // Multiplier is more accurate, return it
-            return { amount: totalAmount, confidence: 'high' }
-          }
-        } else {
-          // No currency format found, return multiplier result
-          return { amount: totalAmount, confidence: 'high' }
-        }
-      }
+  let result = 0
+  for (const match of source.matchAll(amountToken)) {
+    const [, rp, raw, suffix, standalone] = match
+    const unit = suffix || standalone
+    const index = match.index!
+    if (source.slice(end, index).trim() || (raw && group && !hasUnit)) finish()
+    end = index + match[0].length
+    if (source.charAt(end) === '%') continue
+    if (standalone && !group && standalone.length === 1) continue
+    const scale = unit ? units[unit]! : 1
+    const number = raw
+      ? suffix && /^\d+[.,]\d{1,3}$/.test(raw)
+        ? Number(raw.replace(',', '.'))
+        : readRupiah(raw)
+      : 0
+    if (number === null || (raw && source.slice(0, index).trimEnd().endsWith('-'))) return invalid
+    explicit ||= !!rp || !!raw?.match(/[.,]/)
+    hasUnit ||= !!unit
+    if (scale >= 1000) {
+      amount += Math.round((group + number || (standalone ? 1 : 0)) * scale)
+      group = 0
+    } else if (unit === 'belas') {
+      group += 10 + number
+    } else {
+      group += (raw ? number : 1) * scale
     }
   }
-
-  if (totalAmount > 0) {
-    return { amount: totalAmount, confidence: 'high' }
-  }
-
-
-  // Pattern 2: Explicit currency format with dots/commas (Rp 20.000, Rp 5.000.000, 20.000)
-  // This handles Indonesian number format where dots are thousand separators
-  const currencyPattern = /(?:rp\s*)?(\d{1,3}(?:[.,]\d{3})*(?:\.\d{2})?)/gi
-  const currencyMatches = Array.from(lowerText.matchAll(currencyPattern))
-
-  // Find the largest amount (likely the total)
-  let largestAmount = 0
-  for (const match of currencyMatches) {
-    if (match.index !== undefined) {
-      const amountStr = match[1] as string
-      let normalizedStr = amountStr
-
-      if (/\.\d{2}$/.test(amountStr)) {
-        normalizedStr = amountStr.replace(/\./g, '').replace(',', '.')
-      } else if (amountStr.includes('.') && amountStr.split('.').length > 2) {
-        normalizedStr = amountStr.replace(/\./g, '')
-      } else if (amountStr.includes(',')) {
-        if (amountStr.split(',')[1]?.length === 2) {
-          normalizedStr = amountStr.replace(/,/g, '.')
-        } else {
-          normalizedStr = amountStr.replace(/,/g, '')
-        }
-      } else {
-        normalizedStr = amountStr
-      }
-
-      const amount = parseFloat(normalizedStr.replace(/[^\d.]/g, ''))
-      if (!isNaN(amount) && amount > 0 && amount > largestAmount) {
-        largestAmount = amount
-      }
-    }
-  }
-
-  if (largestAmount > 0 && largestAmount >= 1000 && largestAmount <= 10000000000) {
-    return { amount: Math.round(largestAmount), confidence: 'high' }
-  }
-
-  // Pattern 3: Plain numbers with 4+ digits (likely already in rupiah)
-  const largeNumberPattern = /\b(\d{4,})\b/
-  const largeNumberMatch = lowerText.match(largeNumberPattern)
-  if (largeNumberMatch && largeNumberMatch[1]) {
-    const amount = parseInt(largeNumberMatch[1].replace(/[.,]/g, ''), 10)
-    if (!isNaN(amount) && amount >= 1000 && amount <= 10000000000) {
-      return { amount, confidence: 'medium' }
-    }
-  }
-
-  // Pattern 4: Small numbers (1-3 digits) - only if context suggests amount
-  // This is low confidence and should be avoided if possible
-  const smallNumberPattern = /\b(\d{1,3})\b/
-  const smallMatch = lowerText.match(smallNumberPattern)
-  if (smallMatch && smallMatch[1]) {
-    const num = parseInt(smallMatch[1], 10)
-    // Only assume thousands if there's clear transaction context
-    const hasTransactionContext = /(beli|bayar|gaji|transfer|tagihan|pembayaran|pengeluaran|pendapatan)/i.test(lowerText)
-    if (num >= 1 && num <= 999 && hasTransactionContext && allMultiplierMatches.length === 0) {
-      // Only use this if no multiplier was found
-      return { amount: num * 1000, confidence: 'low' }
-    }
-  }
-
-  return { amount: 0, confidence: 'none' }
+  finish()
+  if (amountsFound > 1 || !Number.isSafeInteger(result) || result <= 0 || result > 10000000000)
+    return invalid
+  if (best === 3) confidence = 'high'
+  else if (best === 2) confidence = 'medium'
+  else if (/(beli|bayar|gaji|transfer|tagihan|pembayaran|pengeluaran|pendapatan)/i.test(text)) {
+    result *= 1000
+    confidence = 'low'
+  } else return invalid
+  return { amount: result, confidence }
 }
 
 /**
  * Detect transaction type (expense or income)
  */
-function detectTransactionType(text: string): { type: 'expense' | 'income'; confidence: 'high' | 'medium' | 'low' | 'none' } {
+function detectTransactionType(text: string): {
+  type: 'expense' | 'income'
+  confidence: 'high' | 'medium' | 'low' | 'none'
+} {
   const lowerText = text.toLowerCase()
 
   // Income keywords (high confidence)
   const incomeKeywordsHigh = [
-    'gaji', 'salary', 'income', 'pendapatan',
-    'transfer masuk', 'transfer dari', 'dapat', 'terima',
-    'bonus', 'tunjangan', 'uang masuk'
+    'gaji',
+    'salary',
+    'income',
+    'pendapatan',
+    'transfer masuk',
+    'transfer dari',
+    'dapat',
+    'terima',
+    'bonus',
+    'tunjangan',
+    'uang masuk',
+    'freelance',
+    'hadiah',
+    'dividen',
+    'return investasi',
   ]
 
   // Income keywords (medium confidence)
-  const incomeKeywordsMedium = [
-    'masuk', 'diterima', 'dapat uang', 'uang masuk'
-  ]
+  const incomeKeywordsMedium = ['masuk', 'diterima', 'dapat uang', 'uang masuk']
 
   // Expense keywords (high confidence)
   const expenseKeywordsHigh = [
-    'beli', 'buy', 'purchase', 'bayar', 'pay', 'payment',
-    'pembayaran', 'belanja', 'shopping', 'expense', 'pengeluaran',
-    'tagihan', 'bill', 'bayar tagihan'
+    'beli',
+    'buy',
+    'purchase',
+    'bayar',
+    'pay',
+    'payment',
+    'pembayaran',
+    'belanja',
+    'shopping',
+    'expense',
+    'pengeluaran',
+    'tagihan',
+    'bill',
+    'bayar tagihan',
   ]
 
   // Expense keywords (medium confidence)
-  const expenseKeywordsMedium = [
-    'keluar', 'spend', 'habis', 'uang keluar', 'pengeluaran'
-  ]
+  const expenseKeywordsMedium = ['keluar', 'spend', 'habis', 'uang keluar', 'pengeluaran']
 
   // Check for income keywords
   for (const keyword of incomeKeywordsHigh) {
@@ -383,19 +239,22 @@ function detectTransactionType(text: string): { type: 'expense' | 'income'; conf
 /**
  * Infer category from text
  */
-function inferCategory(text: string, transactionType: 'expense' | 'income'): { category: string; confidence: 'high' | 'medium' | 'low' | 'none' } {
+function inferCategory(
+  text: string,
+  transactionType: 'expense' | 'income',
+): { category: string; confidence: 'high' | 'medium' | 'low' | 'none' } {
   const lowerText = text.toLowerCase()
 
   if (transactionType === 'income') {
     const incomeCategories: Record<string, string[]> = {
-      'Gaji': ['gaji', 'salary', 'pendapatan tetap'],
-      'Freelance': ['freelance', 'project', 'proyek', 'kontrak'],
-      'Investasi': ['investasi', 'dividen', 'return', 'profit'],
-      'Hadiah': ['hadiah', 'gift', 'bonus', 'tunjangan'],
+      Gaji: ['gaji', 'salary', 'pendapatan tetap'],
+      Freelance: ['freelance', 'project', 'proyek', 'kontrak'],
+      Investasi: ['investasi', 'dividen', 'return', 'profit'],
+      Hadiah: ['hadiah', 'gift', 'bonus', 'tunjangan'],
     }
 
     for (const [category, keywords] of Object.entries(incomeCategories)) {
-      if (keywords.some(keyword => lowerText.includes(keyword))) {
+      if (keywords.some((keyword) => lowerText.includes(keyword))) {
         return { category, confidence: 'high' }
       }
     }
@@ -404,19 +263,115 @@ function inferCategory(text: string, transactionType: 'expense' | 'income'): { c
   } else {
     // Expense categories
     const expenseCategories: Record<string, string[]> = {
-      'Makanan': ['makan', 'makanan', 'food', 'restaurant', 'warung', 'bakso', 'nasi', 'ayam', 'sate', 'mie', 'bakmi', 'soto', 'gudeg', 'rendang', 'nasi goreng', 'mie goreng'],
-      'Transportasi': ['transport', 'transportasi', 'bensin', 'gas', 'fuel', 'parkir', 'parking', 'tol', 'toll', 'grab', 'gojek', 'taxi', 'ojek', 'angkot'],
-      'Belanja': ['belanja', 'shopping', 'toko', 'store', 'mall', 'supermarket', 'minimarket', 'alfamart', 'indomaret'],
-      'Tagihan': ['tagihan', 'bill', 'listrik', 'air', 'internet', 'wifi', 'telepon', 'phone', 'pulsa', 'paket data'],
-      'Coffee/Minuman': ['ngopi', 'kopi', 'coffee', 'minuman', 'beverage', 'beverages', 'starbucks', 'kopi susu', 'es kopi', 'latte', 'cappuccino', 'americano', 'teh', 'tea', 'jus', 'juice', 'smoothie', 'boba', 'bubble tea'],
-      'Hiburan': ['hiburan', 'entertainment', 'nonton', 'cinema', 'bioskop', 'game', 'games', 'netflix', 'spotify'],
-      'Kesehatan': ['kesehatan', 'health', 'obat', 'medicine', 'apotek', 'pharmacy', 'dokter', 'doctor', 'rumah sakit', 'hospital', 'klinik', 'clinic'],
-      'Lainnya': [] // Default fallback
+      Makanan: [
+        'makan',
+        'makanan',
+        'food',
+        'restaurant',
+        'warung',
+        'bakso',
+        'nasi',
+        'ayam',
+        'sate',
+        'mie',
+        'bakmi',
+        'soto',
+        'gudeg',
+        'rendang',
+        'nasi goreng',
+        'mie goreng',
+      ],
+      Transportasi: [
+        'transport',
+        'transportasi',
+        'bensin',
+        'gas',
+        'fuel',
+        'parkir',
+        'parking',
+        'tol',
+        'toll',
+        'grab',
+        'gojek',
+        'taxi',
+        'ojek',
+        'angkot',
+      ],
+      Belanja: [
+        'belanja',
+        'shopping',
+        'toko',
+        'store',
+        'mall',
+        'supermarket',
+        'minimarket',
+        'alfamart',
+        'indomaret',
+      ],
+      Tagihan: [
+        'tagihan',
+        'bill',
+        'listrik',
+        'air',
+        'internet',
+        'wifi',
+        'telepon',
+        'phone',
+        'pulsa',
+        'paket data',
+      ],
+      'Coffee/Minuman': [
+        'ngopi',
+        'kopi',
+        'coffee',
+        'minuman',
+        'beverage',
+        'beverages',
+        'starbucks',
+        'kopi susu',
+        'es kopi',
+        'latte',
+        'cappuccino',
+        'americano',
+        'teh',
+        'tea',
+        'jus',
+        'juice',
+        'smoothie',
+        'boba',
+        'bubble tea',
+      ],
+      Hiburan: [
+        'hiburan',
+        'entertainment',
+        'nonton',
+        'cinema',
+        'bioskop',
+        'game',
+        'games',
+        'netflix',
+        'spotify',
+      ],
+      Kesehatan: [
+        'kesehatan',
+        'health',
+        'obat',
+        'medicine',
+        'apotek',
+        'pharmacy',
+        'dokter',
+        'doctor',
+        'rumah sakit',
+        'hospital',
+        'klinik',
+        'clinic',
+      ],
+      Lainnya: [], // Default fallback
     }
 
     for (const [category, keywords] of Object.entries(expenseCategories)) {
       if (category === 'Lainnya') continue
-      if (keywords.some(keyword => lowerText.includes(keyword))) {
+      if (keywords.some((keyword) => lowerText.includes(keyword))) {
         return { category, confidence: 'high' }
       }
     }
@@ -433,7 +388,11 @@ function parseDate(text: string): { date: string; confidence: 'high' | 'medium' 
   const lowerText = text.toLowerCase()
 
   // Today keywords
-  if (lowerText.includes('hari ini') || lowerText.includes('today') || lowerText.includes('sekarang')) {
+  if (
+    lowerText.includes('hari ini') ||
+    lowerText.includes('today') ||
+    lowerText.includes('sekarang')
+  ) {
     return { date: getTodayDateString(), confidence: 'high' }
   }
 
@@ -446,137 +405,51 @@ function parseDate(text: string): { date: string; confidence: 'high' | 'medium' 
   const daysAgoMatch = lowerText.match(/(\d+)\s*(hari|lusa)\s*(yang\s*)?lalu/i)
   if (daysAgoMatch && daysAgoMatch[1]) {
     const daysAgo = parseInt(daysAgoMatch[1], 10)
-    if (!isNaN(daysAgo) && daysAgo >= 1 && daysAgo <= 30) {
+    if (!isNaN(daysAgo) && daysAgo >= 1 && daysAgo <= 36500) {
       const date = new Date()
       date.setDate(date.getDate() - daysAgo)
-      const parts = date.toISOString().split('T')
-      return { date: parts[0] || '', confidence: 'medium' }
+      const dateKey = localDate(date)
+      return { date: dateKey, confidence: 'medium' }
     }
+    return { date: '', confidence: 'none' }
   }
 
-  // Date patterns (DD/MM/YYYY, DD-MM-YYYY)
-  const datePatterns = [
-    /(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/,
-    /(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/,
-  ]
-
-  for (const pattern of datePatterns) {
-    const match = lowerText.match(pattern)
-    if (match) {
-      let day: string, month: string, year: string
-
-      if (match[1]!.length === 4) {
-        // YYYY-MM-DD format
-        year = match[1]!
-        month = match[2]!.padStart(2, '0')
-        day = match[3]!.padStart(2, '0')
-      } else {
-        // DD/MM/YYYY format
-        day = match[1]!.padStart(2, '0')
-        month = match[2]!.padStart(2, '0')
-        year = match[3]!
-        if (year.length === 2) {
-          year = '20' + year
-        }
-      }
-
-      try {
-        const dateObj = new Date(`${year}-${month}-${day}`)
-        if (!isNaN(dateObj.getTime())) {
-          const parts = dateObj.toISOString().split('T')
-          const dateString = parts[0] || ''
-          // Check if date is in the future
-          const today = new Date()
-          today.setHours(23, 59, 59, 999)
-          if (dateObj > today) {
-            return { date: getTodayDateString(), confidence: 'low' }
-          }
-          return { date: dateString, confidence: 'medium' }
-        }
-      } catch {
-        // Invalid date, continue
-      }
-    }
+  if (/\b(besok|tomorrow|lusa)\b/.test(lowerText)) return { date: '', confidence: 'none' }
+  const match = lowerText.match(/\b(\d{4}|\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{1,2})\b/)
+  if (match) {
+    const [, first, middle, last] = match
+    const [day, year] = first!.length === 4 ? [last!, first!] : [first!, last!]
+    const date = [
+      year.length === 2 ? '20' + year : year,
+      middle!.padStart(2, '0'),
+      day.padStart(2, '0'),
+    ].join('-')
+    if (!isBookDate(date) || date > localDate()) return { date: '', confidence: 'none' }
+    return { date, confidence: 'medium' }
   }
 
   // Default to today if no date found
   return { date: getTodayDateString(), confidence: 'low' }
 }
 
-/**
- * Keywords to remove from description
- */
-const REMOVABLE_KEYWORDS = {
-  type: ['beli', 'buy', 'bayar', 'pay', 'gaji', 'salary', 'income', 'masuk', 'keluar'],
-  date: ['hari ini', 'kemarin', 'yesterday', 'today', 'sekarang']
-} as const
-
-/**
- * Extract description from text by removing amounts, dates, type keywords, and multiplier words
- *
- * This function ensures that:
- * - All currency amounts are removed (Rp 20.000, 5.000.000, etc.)
- * - All number-multiplier pairs are removed (3 juta, 200 ribu, etc.)
- * - All standalone multiplier words are removed (ribu, juta, etc.)
- * - Date patterns are removed
- * - Type keywords are removed
- * - Only meaningful description remains
- */
-function extractDescription(text: string): string {
-  if (!text || text.trim().length === 0) {
-    return 'Transaksi'
-  }
-
-  let description = text.trim()
-
-  // Step 1: Remove currency formats (Rp 20.000, 5.000.000, etc.)
-  // Matches: "Rp 20.000", "5.000.000", "Rp5.000.000", "20,000", etc.
-  description = description.replace(/(?:rp\s*)?\d{1,3}(?:[.,]\d{3})*(?:\.\d{2})?/gi, '')
-
-  // Step 2: Remove all number-multiplier pairs (3 juta, 200 ribu, etc.)
-  // This pattern handles:
-  // - With space: "3 juta", "200 ribu"
-  // - Without space: "3juta", "200rb"
-  // - Decimal numbers: "1.5 juta", "2,5 juta"
-  // - Multiple formats: "1juta520rb"
-  const numberMultiplierPattern = new RegExp(`\\d+(?:[.,]\\d+)?\\s*(${ALL_MULTIPLIER_WORDS})\\b`, 'gi')
-  description = description.replace(numberMultiplierPattern, '')
-
-  // Step 3: Remove standalone multiplier words that might remain
-  // This is critical: after removing number-multiplier pairs, sometimes multiplier words
-  // remain as standalone words (e.g., "beli keyboard 3 juta 200 ribu" -> "keyboard juta ribu")
-  // We need to remove ALL instances of multiplier words, even if they appear alone
-  const standaloneMultiplierPattern = new RegExp(`\\b(${ALL_MULTIPLIER_WORDS})\\b`, 'gi')
-  description = description.replace(standaloneMultiplierPattern, '')
-
-  // Step 4: Remove date patterns
-  // Relative dates: "hari ini", "kemarin", "yesterday", "today", "sekarang"
-  // Note: We need to handle multi-word phrases like "hari ini" separately
-  for (const dateKeyword of REMOVABLE_KEYWORDS.date) {
-    const datePattern = new RegExp(`\\b${dateKeyword.replace(/\s+/g, '\\s+')}\\b`, 'gi')
-    description = description.replace(datePattern, '')
-  }
-
-  // Date formats: DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD, etc.
-  description = description.replace(/\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}/g, '')
-
-  // Step 5: Remove type keywords
-  // Transaction type indicators: "beli", "bayar", "gaji", "masuk", etc.
-  const typeKeywordsPattern = new RegExp(`\\b(${REMOVABLE_KEYWORDS.type.join('|')})\\b`, 'gi')
-  description = description.replace(typeKeywordsPattern, '')
-
-  // Step 6: Clean up whitespace
-  // Replace multiple spaces/newlines/tabs with single space, then trim
-  description = description.replace(/\s+/g, ' ').trim()
-
-  // Step 7: Validate and fallback
-  // If description is empty or too short after cleaning, use original text (but still cleaned)
-  if (!description || description.length < 3) {
-    // Fallback: return original text but with basic cleaning
-    description = text.trim().replace(/\s+/g, ' ')
-  }
-
-  return description || 'Transaksi'
+function extractDescription(text: string, keepQuantities: boolean): string {
+  const clean = text
+    .replace(datesInText, ' ')
+    .replace(wordPattern, (word) => words[word.toLowerCase()]!)
+    .replace(amountToken, (token, currency, digits, unit, standalone, index, source) => {
+      if (source.charAt(index + token.length) === '%') return token
+      if (keepQuantities && !currency && !unit && !standalone && /^\d{1,2}$/.test(digits))
+        return token
+      return ' '
+    })
+    .replace(/\b(hari ini|kemarin|yesterday|today|sekarang)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const description = clean
+    .replace(/\b(beli|buy|bayar|pay|masuk|keluar)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return description || clean || 'Transaksi'
 }
 
 /**
@@ -606,9 +479,13 @@ export function parseTextInput(text: string, forcedType?: 'income' | 'expense'):
   // Parse amount
   const amountResult = parseAmount(text)
   if (amountResult.confidence === 'none') {
-    errors.push('Tidak dapat mendeteksi jumlah transaksi. Pastikan teks mengandung jumlah seperti "20 ribu", "Rp 20.000", atau "5 juta".')
+    errors.push(
+      'Tidak dapat mendeteksi jumlah transaksi. Pastikan teks mengandung jumlah seperti "20 ribu", "Rp 20.000", atau "5 juta".',
+    )
   } else if (amountResult.confidence === 'low') {
-    warnings.push('Jumlah yang terdeteksi memiliki keyakinan rendah. Silakan periksa kembali sebelum menyimpan.')
+    warnings.push(
+      'Jumlah yang terdeteksi memiliki keyakinan rendah. Silakan periksa kembali sebelum menyimpan.',
+    )
   }
 
   // Detect transaction type (or use forced type)
@@ -617,7 +494,9 @@ export function parseTextInput(text: string, forcedType?: 'income' | 'expense'):
     : detectTransactionType(text)
 
   if (!forcedType && typeResult.confidence === 'none') {
-    warnings.push('Tipe transaksi tidak terdeteksi dengan jelas. Default: Expense. Gunakan kata seperti "beli", "bayar" untuk expense atau "gaji", "masuk" untuk income.')
+    warnings.push(
+      'Tipe transaksi tidak terdeteksi dengan jelas. Default: Expense. Gunakan kata seperti "beli", "bayar" untuk expense atau "gaji", "masuk" untuk income.',
+    )
   }
 
   // Infer category
@@ -625,19 +504,23 @@ export function parseTextInput(text: string, forcedType?: 'income' | 'expense'):
   if (categoryResult.confidence === 'none') {
     warnings.push('Kategori tidak terdeteksi. Akan menggunakan kategori default.')
   } else if (categoryResult.confidence === 'low') {
-    warnings.push('Kategori yang terdeteksi memiliki keyakinan rendah. Disarankan untuk memverifikasi sebelum menyimpan.')
+    warnings.push(
+      'Kategori yang terdeteksi memiliki keyakinan rendah. Disarankan untuk memverifikasi sebelum menyimpan.',
+    )
   }
 
   // Parse date
   const dateResult = parseDate(text)
   if (dateResult.confidence === 'none') {
-    warnings.push('Tanggal tidak terdeteksi. Menggunakan tanggal hari ini sebagai default.')
+    errors.push('Gunakan tanggal yang valid, hari ini atau sebelumnya.')
   }
 
   // Extract description
-  const description = extractDescription(text)
+  const description = extractDescription(text, amountResult.confidence !== 'low')
   if (!description || description.trim().length < 3) {
-    warnings.push('Deskripsi tidak dapat diekstrak dengan baik dari teks. Silakan periksa sebelum menyimpan.')
+    warnings.push(
+      'Deskripsi tidak dapat diekstrak dengan baik dari teks. Silakan periksa sebelum menyimpan.',
+    )
   }
 
   const data: Partial<TransactionFormData> = {
@@ -649,7 +532,11 @@ export function parseTextInput(text: string, forcedType?: 'income' | 'expense'):
   }
 
   // Determine overall success - require at least amount and type
-  const success = amountResult.confidence !== 'none' && amountResult.amount > 0 && typeResult.confidence !== 'none'
+  const success =
+    !errors.length &&
+    amountResult.confidence !== 'none' &&
+    amountResult.amount > 0 &&
+    typeResult.confidence !== 'none'
 
   return {
     success,
@@ -664,4 +551,3 @@ export function parseTextInput(text: string, forcedType?: 'income' | 'expense'):
     warnings: warnings.length > 0 ? warnings : undefined,
   }
 }
-

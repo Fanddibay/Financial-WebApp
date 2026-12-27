@@ -1,719 +1,976 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRouter, useRoute } from 'vue-router'
+import {
+  Camera,
+  History,
+  Images,
+  X,
+  Plus,
+  ArrowRight,
+  Check,
+  UsersRound,
+  Tag,
+  Wallet,
+  UserRoundPlus,
+  Trash2,
+  Info,
+  Pencil,
+} from '@lucide/vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import CurrencyInput from '@/components/ui/CurrencyInput.vue'
+import SegmentControl from '@/components/ui/SegmentControl.vue'
+import { useTransactionStore } from '@/stores/transaction'
 import { useSplitStore } from '@/stores/split'
 import { usePocketStore } from '@/stores/pocket'
 import { usePocketLimits } from '@/composables/usePocketLimits'
 import { useTokenStore } from '@/stores/token'
-import { formatIDR } from '@/utils/currency'
-import { computeItemizedParticipantShares } from '@/services/splitService'
-import { generateSplitSummaryImage } from '@/utils/splitImageGenerator'
-import type { Split, SplitItem } from '@/types/split'
-import { MAIN_POCKET_ID } from '@/services/pocketService'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { useI18n } from 'vue-i18n'
 import { useToastStore } from '@/stores/toast'
+import { formatIDR } from '@/utils/currency'
+import {
+  computeItemizedParticipantShares,
+  computeFinalTotal,
+  computeParticipantAmounts,
+  getSplitTotal,
+  type BillDraft,
+} from '@/services/splitService'
+import type { Split, SplitMode, SplitItem, SplitParticipant } from '@/types/split'
+import { MAIN_POCKET_ID } from '@/services/pocketService'
+import BillReview from './BillReview.vue'
+import SplitShare from './SplitShare.vue'
+import BillFees from './BillFees.vue'
+import SplitTicket from './SplitTicket.vue'
+import BillAvatar from './BillAvatar.vue'
 
-const { t, locale } = useI18n()
-const toast = useToastStore()
-
-interface Props {
-  isOpen: boolean
-}
-
-const props = defineProps<Props>()
+const { t } = useI18n()
+const router = useRouter()
+const route = useRoute()
+const props = defineProps<{ isOpen: boolean; existing?: Split }>()
 const emit = defineEmits<{ close: [] }>()
-
-const splitStore = useSplitStore()
+const store = useSplitStore()
 const pocketStore = usePocketStore()
+const token = useTokenStore()
+const toast = useToastStore()
 const { getActivePockets } = usePocketLimits()
-const tokenStore = useTokenStore()
-
-type ParticipantWithItems = {
-  name: string
-  isMe?: boolean
-  items: { name: string; qty: number; unit_price: number; price: number }[]
-}
-
-const step = ref<'items' | 'tax' | 'summary' | 'success'>('items')
-const placeName = ref('')
-const participants = ref<ParticipantWithItems[]>([
-  { name: 'Kamu', isMe: true, items: [{ name: '', qty: 0, unit_price: 0, price: 0 }] },
-])
-const taxPercent = ref(11)
-const servicePercent = ref(10)
-const splitTaxAndServiceEqually = ref(false)
+const pockets = computed(() => getActivePockets(pocketStore.pockets, token.isLicenseActive))
 const pocketId = ref(MAIN_POCKET_ID)
-const createdSplit = ref<Split | null>(null)
-const savingImage = ref(false)
-const editingSplitId = ref<string | null>(null)
-const lastItemNameRef = ref<HTMLInputElement | null>(null)
-const showSplitBillLimitInfoSheet = ref(false)
-
-const activePockets = computed(() =>
-  getActivePockets(pocketStore.pockets, tokenStore.isLicenseActive),
-)
-const effectivePocketId = computed(
+const transactions = useTransactionStore()
+const pocket = computed(() => pockets.value.find((p) => p.id === pocketId.value))
+const available = computed(
   () =>
-    activePockets.value.find((p) => p.id === pocketId.value)?.id ?? activePockets.value[0]?.id ?? MAIN_POCKET_ID,
+    Math.max(0, transactions.pocketBalances[pocketId.value] ?? 0) +
+    (prior.value?.pocket_id === pocketId.value ? prior.value.my_portion : 0),
 )
+const missing = computed(() =>
+  Math.max(0, (shares.value.find((p) => p.isMe)?.amount ?? 0) - Math.max(available.value, 0)),
+)
+const usage = computed(() => token.getSplitBillUsageInfo())
+const limitInfo = ref(false)
 
+let key = 0
+function line(item?: SplitItem) {
+  const qty = item?.qty ?? 1
+  return {
+    id: ++key,
+    name: item?.name ?? '',
+    qty,
+    unit: item?.unit_price ?? Math.round((item?.price ?? 0) / qty),
+    shared: item?.shared ?? false,
+  }
+}
+function member(name = '', isMe = false, amount = 0, items: SplitItem[] = []) {
+  return { id: ++key, name, isMe, amount, items: items.map(line) }
+}
+type Person = ReturnType<typeof member>
+const people = ref<Person[]>([])
+const place = ref('')
+const total = ref(0)
+const tax = ref(0)
+const service = ref(0)
+const equalFees = ref(false)
+const exempt = ref(false)
+const discount = ref(0)
+const mode = ref<SplitMode>('equal')
+const step = ref<'form' | 'fees' | 'review' | 'done'>('form')
+const prior = ref<Split>()
+const saved = ref<Split>()
+const content = ref<HTMLElement>()
+const pending = ref<'close' | 'history' | 'upload' | 'camera'>()
+const initial = ref('')
+const title = computed(() =>
+  step.value === 'done'
+    ? t('bill.saved')
+    : step.value === 'fees'
+      ? t('split.taxServiceTitle')
+      : step.value === 'review'
+        ? t('bill.review')
+        : prior.value
+          ? t('bill.edit')
+          : t('split.entryTitle'),
+)
+const modes = computed(() =>
+  (['equal', 'custom', 'items'] as const).map((value) => ({ value, label: t('bill.' + value) })),
+)
+const byItem = computed(() => mode.value === 'items')
+const custom = computed(() => mode.value === 'custom')
+const names = computed(() =>
+  people.value.map((p) => ({ name: p.name.trim(), isMe: p.isMe, amount: p.amount })),
+)
+const recent = computed(() => {
+  const seen = new Set(names.value.map((p) => p.name.toLowerCase()))
+  const result: string[] = []
+  for (const row of [...store.splits].reverse())
+    for (const p of row.participants) {
+      const name = p.name.trim()
+      if (p.isMe || !name || seen.has(name.toLowerCase())) continue
+      seen.add(name.toLowerCase())
+      result.push(name)
+      if (result.length === 4) return result
+    }
+  return result
+})
+const repeated = computed(() => {
+  const labels = names.value.map((p) => p.name.toLowerCase()).filter(Boolean)
+  return labels.length !== new Set(labels).size
+})
 const items = computed<SplitItem[]>(() =>
-  participants.value.flatMap((p) =>
+  people.value.flatMap((p) =>
     p.items.map((i) => ({
-      name: i.name,
+      name: i.name.trim(),
       qty: i.qty,
-      unit_price: i.unit_price,
-      price: i.price,
-      participant_name: p.name,
+      unit_price: i.unit,
+      price: i.qty * i.unit,
+      shared: i.shared,
+      participant_name: p.name.trim(),
     })),
   ),
 )
-const subtotal = computed(() => items.value.reduce((s, i) => s + i.price, 0))
-const taxAmount = computed(() => Math.round((subtotal.value * taxPercent.value) / 100))
-const serviceAmount = computed(() => Math.round((subtotal.value * servicePercent.value) / 100))
-const finalTotal = computed(() => subtotal.value + taxAmount.value + serviceAmount.value)
-
-const computedParticipants = computed(() =>
-  computeItemizedParticipantShares(
-    items.value,
-    participantNames.value,
-    taxPercent.value,
-    servicePercent.value,
-    false,
-    splitTaxAndServiceEqually.value,
-  ),
+const subtotal = computed(() =>
+  byItem.value ? items.value.reduce((sum, i) => sum + i.price, 0) : total.value,
 )
-const myPortion = computed(() => {
-  const me = computedParticipants.value.find((p) => p.isMe)
-  return me?.amount ?? 0
-})
-
-const participantNames = computed(() =>
-  participants.value.map((p) => ({ name: p.name, isMe: p.isMe })),
+const finalTotal = computed(() =>
+  byItem.value
+    ? computeFinalTotal(subtotal.value, tax.value, service.value) - discount.value
+    : total.value,
 )
-const canProceedFromItems = computed(() => {
-  if (!placeName.value.trim()) return false
-  if (participants.value.length < 2) return false
-  const invalidName = participants.value.some((p) => !p.name.trim())
-  if (invalidName) return false
-  const invalidItem = items.value.some(
-    (i) => !i.name.trim() || (i.qty ?? 1) < 1 || (i.unit_price ?? 0) <= 0 || i.price <= 0 || !i.participant_name,
-  )
-  return !invalidItem && subtotal.value > 0
+const left = computed(() => total.value - people.value.reduce((sum, p) => sum + p.amount, 0))
+const shares = computed<SplitParticipant[]>(() => {
+  if (byItem.value)
+    return computeItemizedParticipantShares(
+      items.value,
+      names.value,
+      tax.value,
+      service.value,
+      exempt.value,
+      equalFees.value,
+      discount.value,
+    )
+  if (custom.value) return names.value
+  return computeParticipantAmounts(total.value, names.value, false, total.value, 0, 0)
 })
-
-const sheetTitle = computed(() => {
-  if (step.value === 'success') return t('split.successTitle')
-  if (step.value === 'summary') return t('split.summaryTitle')
-  if (step.value === 'tax') return t('split.taxServiceTitle')
-  return t('split.itemsTitle')
-})
-const sheetSubtitle = computed(() => {
-  if (step.value === 'items') return t('split.itemsSubtitle')
-  if (step.value === 'tax') return t('split.subtotal') + ': ' + formatIDR(subtotal.value)
-  return undefined
-})
-
-const splitBillUsageInfo = computed(() => tokenStore.getSplitBillUsageInfo())
-const splitBillUsageBadge = computed(() =>
-  t('split.basicLimitBadge', {
-    used: splitBillUsageInfo.value.used,
-    limit: splitBillUsageInfo.value.limit,
-    days:
-      splitBillUsageInfo.value.daysRemaining > 0
-        ? splitBillUsageInfo.value.daysRemaining
-        : tokenStore.SPLIT_BILL_COOLDOWN_DAYS,
-  }),
+const validInput = computed(
+  () =>
+    names.value.length >= 2 &&
+    !repeated.value &&
+    names.value.every((p) => p.name) &&
+    subtotal.value > 0 &&
+    Number.isSafeInteger(subtotal.value) &&
+    (!byItem.value ||
+      items.value.every(
+        (i) => i.name && Number.isSafeInteger(i.qty) && (i.qty ?? 0) > 0 && i.price > 0,
+      )) &&
+    (!custom.value || left.value === 0),
 )
-
-function groupItemsByParticipant(
-  flatItems: SplitItem[],
-  participantMeta: { name: string; isMe?: boolean }[],
-): ParticipantWithItems[] {
-  const byName = new Map<string, { name: string; qty: number; unit_price: number; price: number }[]>()
-  for (const p of participantMeta) {
-    byName.set(p.name, [])
-  }
-  for (const i of flatItems) {
-    const list = byName.get(i.participant_name)
-    if (list) {
-      const qty = Math.max(1, Math.round(i.qty ?? 1))
-      const inferredUnit = qty > 0 ? Math.round(i.price / qty) : i.price
-      const unitPrice = Math.max(0, Math.round(i.unit_price ?? inferredUnit))
-      list.push({ name: i.name, qty, unit_price: unitPrice, price: qty * unitPrice })
-    }
-  }
-  return participantMeta.map((p) => {
-    const itemList = byName.get(p.name) ?? []
-    return {
-      name: p.name,
-      isMe: p.isMe,
-      items: itemList.length > 0 ? itemList : [{ name: '', qty: 0, unit_price: 0, price: 0 }],
-    }
-  })
+const validFees = computed(
+  () =>
+    !byItem.value ||
+    ([tax.value, service.value].every(
+      (rate) => Number.isFinite(rate) && rate >= 0 && rate <= 100,
+    ) &&
+      Number.isSafeInteger(finalTotal.value) &&
+      finalTotal.value > 0),
+)
+const caption = computed(() => {
+  if (byItem.value) return t('split.subtotal')
+  if (custom.value && total.value)
+    return !left.value
+      ? t('bill.balanced')
+      : t(left.value > 0 ? 'bill.left' : 'bill.over', { amount: formatIDR(Math.abs(left.value)) })
+  return t('split.yourPortion')
+})
+function snapshot() {
+  return JSON.stringify([
+    people.value,
+    place.value,
+    total.value,
+    tax.value,
+    service.value,
+    exempt.value,
+    equalFees.value,
+    discount.value,
+    pocketId.value,
+  ])
 }
-
-
+function reset(existing?: Split) {
+  prior.value = existing
+  step.value = 'form'
+  mode.value = existing?.mode ?? (existing?.items?.length ? 'items' : 'equal')
+  saved.value = undefined
+  place.value = existing?.place_name ?? ''
+  people.value = existing?.participants.map((p) =>
+    member(
+      p.name,
+      !!p.isMe,
+      p.amount,
+      existing.items?.filter((i) => i.participant_name === p.name),
+    ),
+  ) ?? [member(t('split.you'), true), member()]
+  total.value = existing?.total_bill ?? 0
+  tax.value = existing?.tax_percent ?? 0
+  service.value = existing?.service_percent ?? 0
+  equalFees.value = existing?.split_tax_service_equally ?? false
+  exempt.value = existing?.exclude_service_for_me ?? false
+  discount.value = existing?.discount ?? 0
+  pocketId.value = existing?.pocket_id ?? MAIN_POCKET_ID
+  initial.value = snapshot()
+}
 watch(
   () => props.isOpen,
   (open) => {
-    if (open) {
-      pocketStore.fetchPockets()
-      step.value = editingSplitId.value ? 'items' : 'items'
-      const editId = editingSplitId.value
-      const existing = editId ? splitStore.getSplitById(editId) : null
-      if (existing?.items && existing.items.length > 0) {
-        placeName.value = existing.place_name ?? ''
-        participants.value = groupItemsByParticipant(existing.items, existing.participants)
-        taxPercent.value = existing.tax_percent ?? 11
-        servicePercent.value = existing.service_percent ?? 10
-        splitTaxAndServiceEqually.value = existing.split_tax_service_equally ?? false
-        pocketId.value = existing.pocket_id ?? effectivePocketId.value
-      } else {
-        placeName.value = ''
-        participants.value = [{ name: 'Kamu', isMe: true, items: [{ name: '', qty: 0, unit_price: 0, price: 0 }] }]
-        taxPercent.value = 11
-        servicePercent.value = 10
-        splitTaxAndServiceEqually.value = false
-        pocketId.value = effectivePocketId.value
-      }
-      createdSplit.value = null
-      if (!editId) editingSplitId.value = null
-    } else {
-      step.value = 'items'
-      editingSplitId.value = null
+    if (!open) {
+      pending.value = undefined
+      limitInfo.value = false
+      return
     }
+    store.fetchSplits()
+    pocketStore.fetchPockets()
+    void transactions.fetchTransactions()
+    reset(props.existing)
   },
+  { immediate: true },
 )
-
-function addParticipant() {
-  participants.value = [
-    ...participants.value,
-    { name: '', isMe: false, items: [{ name: '', qty: 0, unit_price: 0, price: 0 }] },
-  ]
+watch(step, async () => {
+  await nextTick()
+  const body = content.value?.closest('.sheet-body')
+  if (body) body.scrollTop = 0
+  content.value?.focus({ preventScroll: true })
+})
+function setMode(value: SplitMode) {
+  if (value === 'items' && !items.value.length) people.value[0]?.items.push(line())
+  mode.value = value
 }
-
-function removeParticipant(index: number) {
-  const p = participants.value[index]
-  if (p?.isMe) return
-  if (participants.value.length <= 1) return
-  participants.value = participants.value.filter((_, i) => i !== index)
+function add(name = '') {
+  const empty = people.value.find((p) => !p.name.trim())
+  const person = empty ?? member()
+  if (!empty) people.value.push(person)
+  person.name = name
+  if (!name)
+    nextTick(() => content.value?.querySelector<HTMLInputElement>('#friend-' + person.id)?.focus())
 }
-
-function updateParticipantName(index: number, name: string) {
-  const list = participants.value.map((p) => ({ ...p, items: [...p.items] }))
-  if (list[index]) list[index]!.name = name.trim() || list[index]!.name
-  participants.value = list
+function addItem(person: Person) {
+  const item = line()
+  person.items.push(item)
+  nextTick(() => content.value?.querySelector<HTMLInputElement>('#line-' + item.id)?.focus())
 }
-
-function setLastItemNameEl(el: unknown) {
-  lastItemNameRef.value = el instanceof HTMLInputElement ? el : null
-}
-
-function addItemForParticipant(participantIndex: number) {
-  const list = participants.value.map((p) => ({ ...p, items: [...p.items] }))
-  const p = list[participantIndex]
-  if (p) {
-    p.items.push({ name: '', qty: 0, unit_price: 0, price: 0 })
-    participants.value = list
-    nextTick(() => {
-      try {
-        lastItemNameRef.value?.focus()
-      } catch {
-        /* ignore focus errors */
-      }
-    })
-  }
-}
-
-function removeItem(participantIndex: number, itemIndex: number) {
-  const list = participants.value.map((p) => ({ ...p, items: [...p.items] }))
-  const p = list[participantIndex]
-  if (p && p.items.length > 1) {
-    p.items.splice(itemIndex, 1)
-    participants.value = list
-  }
-}
-
-function updateItem(
-  participantIndex: number,
-  itemIndex: number,
-  updates: { name?: string; qty?: number; unit_price?: number },
-) {
-  const list = participants.value.map((p) => ({ ...p, items: p.items.map((i) => ({ ...i })) }))
-  const item = list[participantIndex]?.items[itemIndex]
-  if (item) {
-    if (typeof updates.name === 'string') item.name = updates.name
-    if (typeof updates.qty === 'number') item.qty = Math.max(0, Math.round(updates.qty))
-    if (typeof updates.unit_price === 'number') item.unit_price = Math.max(0, Math.round(updates.unit_price))
-    item.price = item.qty * item.unit_price
-  }
-  participants.value = list
-}
-
-function nextStep() {
-  if (step.value === 'items' && canProceedFromItems.value) step.value = 'tax'
-  else if (step.value === 'tax') step.value = 'summary'
-}
-
-function backStep() {
-  if (step.value === 'tax') step.value = 'items'
-  else if (step.value === 'summary') step.value = 'tax'
-}
-
-async function submitSplit() {
-  if (!placeName.value.trim()) return
-  if (!tokenStore.canUseSplitBill()) {
-    const info = tokenStore.getSplitBillUsageInfo()
-    toast.error(t('split.basicLimitWait', { days: info.daysRemaining }))
+function remove(person: Person) {
+  if (person.isMe) return
+  if (byItem.value && person.items.some((i) => i.name.trim() || i.unit)) {
+    toast.warning(t('split.removeParticipantWarn'))
     return
   }
-  const validItems = items.value.filter((i) => i.name.trim() && i.price > 0 && i.participant_name)
-  if (validItems.length === 0) return
-  try {
-    const split = await splitStore.createSplitItemized(
-      placeName.value.trim(),
-      validItems,
-      participantNames.value,
-      taxPercent.value,
-      servicePercent.value,
-      false,
-      effectivePocketId.value,
-      splitTaxAndServiceEqually.value,
-    )
-    tokenStore.recordSplitBillUse()
-    createdSplit.value = split
-    step.value = 'success'
-    toast.success(t('split.successTitle'))
-  } catch {
-    // Error from store
-  }
+  people.value = people.value.filter((p) => p.id !== person.id)
 }
-
-async function handleUpdateSplit() {
-  if (!editingSplitId.value) return
-  if (!placeName.value.trim()) return
-  const validItems = items.value.filter((i) => i.name.trim() && i.price > 0 && i.participant_name)
-  if (validItems.length === 0) return
-  try {
-    await splitStore.updateSplit(editingSplitId.value, {
-      place_name: placeName.value.trim(),
-      items: validItems,
-      participantNames: participantNames.value,
-      tax_percent: taxPercent.value,
-      service_percent: servicePercent.value,
-      exclude_service_for_me: false,
-      split_tax_service_equally: splitTaxAndServiceEqually.value,
-      pocket_id: effectivePocketId.value,
-    })
-    const updated = splitStore.getSplitById(editingSplitId.value)
-    createdSplit.value = updated ?? null
-    editingSplitId.value = null
-    step.value = 'success'
-  } catch {
-    // Error from store
-  }
-}
-
-async function handleSaveImage() {
-  if (!createdSplit.value) return
-  savingImage.value = true
-  try {
-    const blob = await generateSplitSummaryImage(createdSplit.value)
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `patungan-${(createdSplit.value.place_name || 'split').replace(/\s+/g, '-')}-${new Date().toISOString().split('T')[0]}.png`
-    a.click()
-    URL.revokeObjectURL(url)
-  } finally {
-    savingImage.value = false
-  }
-}
-
-function getSplitFinalTotal(split: Split): number {
-  if (split.final_total != null) return split.final_total
-  const sub = split.subtotal ?? split.total_bill
-  return sub + Math.round((sub * split.tax_percent) / 100) + Math.round((sub * split.service_percent) / 100)
-}
-
-function buildWhatsAppShareMessage(split: Split): string {
-  const totalFinal = getSplitFinalTotal(split)
-  const participantSum = split.participants.reduce((s, p) => s + p.amount, 0)
-  if (
-    !split.participants?.length ||
-    Math.abs(participantSum - totalFinal) > 1
-  ) {
-    return ''
-  }
-
-  const dateLocale = locale.value === 'id' ? 'id-ID' : 'en-GB'
-  const date = new Date(split.created_at).toLocaleDateString(dateLocale, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
-
-  const lines: string[] = ['Patungan kemarin udah aku bayarin dulu ya 👀', '']
-  const place = split.place_name?.trim()
-  if (place) {
-    lines.push(`📍 ${place}`)
-    lines.push(`📅 ${date}`)
-  } else {
-    lines.push(`📅 ${date}`)
-  }
-  lines.push('')
-  lines.push(`Total Tagihan: ${formatIDR(totalFinal)}`)
-  lines.push('')
-  lines.push('Rinciannya:')
-  for (const p of split.participants) {
-    const label = p.isMe ? 'Aku' : p.name
-    lines.push(`• ${label}: ${formatIDR(p.amount)}`)
-  }
-  if (split.items && split.items.length > 0) {
-    const top3 = split.items.slice(0, 3)
-    lines.push('')
-    lines.push('Item: ' + top3.map((i) => i.name).join(', ') + (split.items.length > 3 ? '...' : ''))
-  }
-  lines.push('')
-  lines.push('Kamu tinggal transfer sesuai nominal di atas ya 🙌')
-  lines.push('')
-  lines.push('Generated with Fanplanner ✨')
-  return lines.join('\n')
-}
-
-function handleShareWhatsApp() {
-  const split = createdSplit.value
-  if (!split) return
-  const totalFinal = getSplitFinalTotal(split)
-  const participantSum = split.participants.reduce((s, p) => s + p.amount, 0)
-  if (!split.participants?.length || Math.abs(participantSum - totalFinal) > 1) {
-    toast.error(t('split.shareDataIncomplete'))
+function leave(action: NonNullable<typeof pending.value>, confirm = false) {
+  if (store.loading) return
+  if (!confirm && step.value !== 'done' && snapshot() !== initial.value) {
+    pending.value = action
     return
   }
-  const message = buildWhatsAppShareMessage(split)
-  if (!message) {
-    toast.error(t('split.shareDataIncomplete'))
-    return
-  }
-  window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank')
-}
-
-function handleEdit() {
-  if (!createdSplit.value) return
-  editingSplitId.value = createdSplit.value.id
-  placeName.value = createdSplit.value.place_name ?? ''
-  participants.value = groupItemsByParticipant(
-    (createdSplit.value.items ?? []).map((i) => ({ ...i })),
-    createdSplit.value.participants.map((p) => ({ name: p.name, isMe: p.isMe })),
-  )
-  taxPercent.value = createdSplit.value.tax_percent ?? 11
-  servicePercent.value = createdSplit.value.service_percent ?? 10
-  splitTaxAndServiceEqually.value = createdSplit.value.split_tax_service_equally ?? false
-  pocketId.value = createdSplit.value.pocket_id ?? effectivePocketId.value
-  step.value = 'items'
-  createdSplit.value = null
-}
-
-function handleDone() {
+  pending.value = undefined
   emit('close')
+  if (action === 'history') router.push('/split-history')
+  if (action === 'camera' || action === 'upload')
+    router.push({ path: '/receipt-scan', query: { mode: action } })
 }
-
-function handleClose() {
-  if (step.value === 'success' && createdSplit.value) {
-    emit('close')
+function back() {
+  if (step.value === 'review' && byItem.value) step.value = 'fees'
+  else step.value = 'form'
+}
+function track() {
+  if (!saved.value) return
+  emit('close')
+  if (route.params.id !== saved.value.id)
+    router.push({ name: 'split-history-detail', params: { id: saved.value.id } })
+}
+async function submit() {
+  if (
+    step.value !== 'review' ||
+    !validInput.value ||
+    !validFees.value ||
+    store.loading ||
+    !pocket.value ||
+    missing.value
+  )
+    return
+  if (!prior.value && !token.canUseSplitBill()) {
+    limitInfo.value = true
     return
   }
-  if (step.value !== 'items') {
-    backStep()
-  } else {
-    emit('close')
+  const draft: BillDraft = {
+    mode: mode.value,
+    place_name: place.value.trim(),
+    pocket_id: pocket.value.id,
+    participants: names.value,
+    total_bill: subtotal.value,
+    items: byItem.value ? items.value : undefined,
+    tax_percent: byItem.value ? tax.value : 0,
+    service_percent: byItem.value ? service.value : 0,
+    split_tax_service_equally: equalFees.value,
+    exclude_service_for_me: byItem.value && exempt.value,
+    discount: discount.value,
+  }
+  try {
+    saved.value = await store.saveBill(draft, prior.value)
+    step.value = 'done'
+    if (!prior.value) token.recordSplitBillUse()
+  } catch (err) {
+    const message = err instanceof Error ? err.message : ''
+    toast.error(
+      t(
+        message === 'INSUFFICIENT_POCKET_BALANCE'
+          ? 'pocket.insufficientBalanceTitle'
+          : message === 'STALE_SPLIT'
+            ? 'bill.stale'
+            : message === 'SPLIT_PAID'
+              ? 'bill.locked'
+              : 'transaction.saveFailed',
+      ),
+    )
   }
 }
 </script>
 
 <template>
-  <BottomSheet :is-open="isOpen" :title="sheetTitle" :subtitle="sheetSubtitle" max-height="90" @close="handleClose">
+  <BottomSheet :is-open="isOpen" :title="title" max-height="90" @close="leave('close')">
     <template #header-actions>
       <button
-        v-if="!tokenStore.isLicenseActive"
+        v-if="!token.isLicenseActive && !prior && step === 'form'"
         type="button"
-        class="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-900/25 dark:text-amber-200"
-        @click="showSplitBillLimitInfoSheet = true"
+        class="limit"
+        :aria-label="usage.used+'/'+usage.limit+' · '+t('split.basicLimitTitle')"
+        @click="limitInfo = true"
       >
-        {{ splitBillUsageBadge }}
+        <Info :size="15" />{{ usage.used }}/{{ usage.limit }}
+      </button>
+      <button
+        v-if="route.name !== 'split-history' && !prior && step === 'form'"
+        type="button"
+        class="round"
+        :aria-label="t('splitHistory.title')"
+        @click="leave('history')"
+      >
+        <History :size="20" />
       </button>
     </template>
-    <!-- Step 1: Bill Items (reduced horizontal padding, no white card bg) -->
-    <div v-if="step === 'items'" class="space-y-4 -mx-2 px-2">
-      <div>
-        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('split.placeName') }}</label>
-        <input v-model="placeName" type="text" :placeholder="t('split.placeNamePlaceholder')"
-          class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500" />
-      </div>
+    <div
+      :key="step"
+      ref="content"
+      tabindex="-1"
+      class="split-body reveal-section space-y-4"
+      :aria-label="title"
+      role="group"
+    >
+      <template v-if="step === 'form'">
+        <SplitTicket :wide="subtotal >= 10000000">
+          <template v-if="byItem">
+            {{ t('split.subtotal') }}
+            <p class="money-figure">{{ formatIDR(subtotal) }}</p>
+          </template>
+          <CurrencyInput
+            v-else
+            v-model="total"
+            :label="t('split.totalBill')"
+            class="big-money"
+            :class="{ compact: total >= 1000000 }"
+          />
+          <template v-if="!prior" #foot>
+            <button type="button" class="scan" @click="leave('camera')">
+              <Camera :size="18" />{{ t('bill.receipt') }}
+            </button>
+            <span class="h-4 w-px bg-[#79553c]/30" aria-hidden="true" />
+            <button type="button" class="scan" @click="leave('upload')">
+              <Images :size="18" />{{ t('bill.gallery') }}
+            </button>
+          </template>
+        </SplitTicket>
 
-      <!-- Person-centric: each person = name + their items -->
-      <div class="space-y-4">
-        <p class="text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('split.itemsSubtitle') }}</p>
-        <div v-for="(p, pIdx) in participants" :key="pIdx" :class="[
-          'rounded-xl border p-3',
-          p.isMe ? 'border-brand/30 dark:border-brand/40' : 'border-slate-200 dark:border-slate-700',
-        ]">
-          <div class="mb-3 flex items-center justify-between gap-2">
-            <input :value="p.name" type="text"
-              :placeholder="p.isMe ? t('split.you') : t('split.participantNamePlaceholder')" :readonly="p.isMe" :class="[
-                'flex-1 rounded-lg border px-3 py-2.5 text-sm font-medium focus:outline-none focus:ring-2',
-                p.isMe
-                  ? 'border-transparent bg-transparent text-brand dark:text-brand-light'
-                  : 'border-slate-200 bg-white text-slate-900 focus:border-brand focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100',
-              ]" @input="updateParticipantName(pIdx, ($event.target as HTMLInputElement).value)" />
-            <button v-if="!p.isMe" type="button"
-              class="shrink-0 rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-slate-700 dark:hover:text-red-400"
-              :aria-label="t('common.delete')" @click="removeParticipant(pIdx)">
-              <font-awesome-icon :icon="['fas', 'trash']" class="h-4 w-4" />
+        <SegmentControl
+          v-if="!prior || (prior.mode !== 'items' && !prior.items?.length)"
+          :model-value="mode"
+          :label="t('bill.mode')"
+          :options="prior ? modes.slice(0, 2) : modes"
+          @update:model-value="setMode"
+        />
+        <label class="place"
+          ><Tag :size="18" /><input
+            v-model="place"
+            type="text"
+            maxlength="100"
+            :aria-label="t('bill.optional')"
+            :placeholder="t('bill.optional')"
+        /></label>
+        <section>
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="flex items-center gap-2 font-bold">
+              {{ t('mobile.participants') }}<span class="count">{{ people.length }}</span>
+            </h3>
+            <button type="button" class="text-action" @click="add()">
+              <UserRoundPlus :size="17" />{{ t('bill.add') }}
             </button>
           </div>
-          <div class="space-y-2 pl-0.5">
-            <div v-for="(item, iIdx) in p.items" :key="iIdx"
-              class="space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-800/70">
-              <div class="flex items-center gap-2">
-                <input :ref="pIdx === participants.length - 1 && iIdx === p.items.length - 1
-                  ? setLastItemNameEl
-                  : undefined
-                  " :value="item.name" type="text" :placeholder="t('split.itemNamePlaceholder')"
-                  class="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-brand focus:outline-none dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100"
-                  @input="updateItem(pIdx, iIdx, { name: ($event.target as HTMLInputElement).value })" />
-                <button v-if="p.items.length > 1" type="button"
-                  class="shrink-0 rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-slate-700 dark:hover:text-red-400"
-                  :aria-label="t('common.delete')" @click="removeItem(pIdx, iIdx)">
-                  <font-awesome-icon :icon="['fas', 'trash']" class="h-4 w-4" />
+          <div v-if="recent.length" class="recent">
+            <button v-for="name in recent" :key="name" type="button" @click="add(name)">
+              <Plus :size="15" /><span class="truncate">{{ name }}</span>
+            </button>
+          </div>
+          <p v-if="repeated" role="alert" class="py-2 text-sm text-red-700 dark:text-red-300">
+            {{ t('mobile.uniqueNames') }}
+          </p>
+          <p v-if="people.length < 2" role="status" class="text-sm text-[var(--muted)]">
+            {{ t('mobile.secondPerson') }}
+          </p>
+          <article
+            v-for="(person, i) in people"
+            :key="person.id"
+            class="split-person reveal-section"
+          >
+            <div class="profile">
+              <BillAvatar :index="i" :name="person.isMe ? t('split.you') : person.name" />
+              <strong v-if="person.isMe" class="flex-1">{{ t('split.you') }}</strong>
+              <input
+                v-else
+                :id="'friend-' + person.id"
+                v-model="person.name"
+                :aria-label="t('split.participantName') + ' ' + (i + 1)"
+                type="text"
+                maxlength="60"
+                autocomplete="off"
+                enterkeyhint="done"
+                :placeholder="t('bill.friend')"
+              />
+              <span v-if="!custom" class="share">{{
+                formatIDR(byItem ? (shares[i]?.subtotal ?? 0) : (shares[i]?.amount ?? 0))
+              }}</span>
+              <button
+                v-if="!person.isMe"
+                type="button"
+                class="round"
+                :aria-label="t('common.delete') + ' ' + (person.name || t('split.participantName'))"
+                @click="remove(person)"
+              >
+                <X :size="17" />
+              </button>
+            </div>
+            <div v-if="custom" class="custom-amount">
+              <CurrencyInput
+                v-model="person.amount"
+                :label="t('bill.perPerson', { name: person.name || i + 1 })"
+              />
+              <button
+                v-if="left > 0"
+                class="text-action"
+                type="button"
+                @click="person.amount += left"
+              >
+                {{ t('bill.fill') }}
+              </button>
+            </div>
+            <template v-if="byItem">
+              <div v-for="item in person.items" :key="item.id" class="line reveal-section">
+                <div class="flex items-center gap-2">
+                  <input
+                    :id="'line-' + item.id"
+                    v-model="item.name"
+                    type="text"
+                    maxlength="100"
+                    class="line-name"
+                    :placeholder="t('split.itemNamePlaceholder')"
+                    :aria-label="t('receiptScan.itemName')"
+                  />
+                  <button
+                    type="button"
+                    class="round"
+                    :aria-label="
+                      t('common.delete') + ' ' + (item.name || t('receiptScan.itemName'))
+                    "
+                    @click="person.items = person.items.filter((row) => row.id !== item.id)"
+                  >
+                    <Trash2 :size="17" />
+                  </button>
+                </div>
+                <CurrencyInput v-model="item.unit" :label="t('mobile.unitPrice')" />
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="qty-step">
+                    <button
+                      type="button"
+                      :aria-label="t('mobile.reduce')"
+                      :disabled="item.qty <= 1"
+                      @click="item.qty--"
+                    >
+                      −
+                    </button>
+                    <input
+                      v-model.number="item.qty"
+                      type="number"
+                      inputmode="numeric"
+                      min="1"
+                      step="1"
+                      :aria-label="t('mobile.qty')"
+                    />
+                    <button
+                      type="button"
+                      :aria-label="t('mobile.add')"
+                      @click="item.qty = Number(item.qty) + 1"
+                    >
+                      +
+                    </button>
+                  </div>
+                  <strong class="text-sm">{{ formatIDR(item.qty * item.unit) }}</strong>
+                </div>
+                <button
+                  type="button"
+                  class="shared"
+                  :aria-pressed="item.shared"
+                  @click="item.shared = !item.shared"
+                >
+                  <UsersRound :size="17" />{{ t('bill.allShare')
+                  }}<Check v-if="item.shared" :size="17" />
                 </button>
               </div>
-
-              <div class="grid grid-cols-2 gap-2">
-                <div>
-                  <p class="mb-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">Nominal</p>
-                  <CurrencyInput :model-value="item.unit_price"
-                    @update:model-value="(v: number) => updateItem(pIdx, iIdx, { unit_price: v })" />
-                </div>
-                <div>
-                  <p class="mb-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">Qty</p>
-                  <input :value="item.qty" type="number" min="0" step="1"
-                    class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-brand focus:outline-none dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100"
-                    @input="updateItem(pIdx, iIdx, { qty: Number(($event.target as HTMLInputElement).value || 0) })" />
-                </div>
-              </div>
-
-              <p class="text-right text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                {{ t('split.subtotal') }}: {{ formatIDR(item.price) }}
-              </p>
-            </div>
-            <button type="button"
-              class="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 py-2 text-sm text-slate-500 hover:border-brand hover:text-brand dark:border-slate-600 dark:hover:border-brand"
-              @click="addItemForParticipant(pIdx)">
-              <font-awesome-icon :icon="['fas', 'plus']" class="h-3.5 w-3.5" />
-              {{ t('split.addItem') }}
-            </button>
-          </div>
-        </div>
-        <button type="button"
-          class="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 py-3 text-sm font-medium text-slate-500 hover:border-brand hover:text-brand dark:border-slate-600 dark:hover:border-brand"
-          @click="addParticipant">
-          <font-awesome-icon :icon="['fas', 'user']" class="h-4 w-4" />
-          {{ t('split.addPerson') }}
-        </button>
-      </div>
-
-      <div class="rounded-xl bg-slate-100/80 px-3 py-2.5 dark:bg-slate-800/50">
-        <p class="text-sm font-medium text-slate-700 dark:text-slate-300">
-          {{ t('split.subtotal') }}: {{ formatIDR(subtotal) }}
-        </p>
-      </div>
-    </div>
-
-    <!-- Step 2: Tax & Service -->
-    <div v-else-if="step === 'tax'" class="space-y-4">
-      <div class="rounded-xl bg-brand/10 px-4 py-3 dark:bg-brand/20">
-        <p class="text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('split.subtotal') }}</p>
-        <p class="text-xl font-bold tabular-nums text-brand dark:text-brand-light">{{ formatIDR(subtotal) }}</p>
-      </div>
-      <div class="grid grid-cols-2 gap-4">
-        <div>
-          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('split.taxPercent')
-            }}</label>
-          <input v-model.number="taxPercent" type="number" min="0" max="100" step="0.5"
-            class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-slate-900 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100" />
-        </div>
-        <div>
-          <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('split.servicePercent')
-            }}</label>
-          <input v-model.number="servicePercent" type="number" min="0" max="100" step="0.5"
-            class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-slate-900 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100" />
-        </div>
-      </div>
-      <div class="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-800/50">
-        <div class="flex items-center justify-between gap-3">
-          <button type="button" role="switch" :aria-checked="splitTaxAndServiceEqually"
-            class="relative !min-h-0 !min-w-0 h-6 w-10 shrink-0 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-brand/40"
-            :class="splitTaxAndServiceEqually ? 'bg-brand' : 'bg-slate-400 dark:bg-slate-600'"
-            @click="splitTaxAndServiceEqually = !splitTaxAndServiceEqually">
-            <span class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform"
-              :class="splitTaxAndServiceEqually ? 'translate-x-4' : 'translate-x-0'" />
+              <button type="button" class="text-action w-full" @click="addItem(person)">
+                <Plus :size="16" />{{ t('split.addItem') }}
+              </button>
+            </template>
+          </article>
+          <button
+            v-if="byItem || people.length > 3"
+            type="button"
+            class="text-action mt-3 w-full rounded-full bg-[var(--subtle)]"
+            @click="add()"
+          >
+            <UserRoundPlus :size="18" />{{ t('bill.add') }}
           </button>
-          <div class="min-w-0 flex-1">
-            <p class="text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('split.splitTaxServiceEqually') }}
-            </p>
-            <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{{ t('split.splitTaxServiceEquallyDesc') }}</p>
-          </div>
-
-        </div>
-      </div>
-      <div class="rounded-xl bg-brand/10 px-4 py-3 dark:bg-brand/20">
-        <p class="text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('split.totalAfterTaxService') }}</p>
-        <p class="mt-1 text-xl font-bold tabular-nums text-brand dark:text-brand-light">{{ formatIDR(finalTotal) }}</p>
-      </div>
-      <div v-if="activePockets.length > 1" class="space-y-2">
-        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('pocket.selectPocket')
-          }}</label>
-        <select v-model="pocketId"
-          class="w-full rounded-xl border border-slate-200 px-4 py-3 text-slate-900 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
-          <option v-for="p in activePockets" :key="p.id" :value="p.id">{{ p.icon }} {{ p.name }}</option>
-        </select>
-      </div>
-    </div>
-
-    <!-- Step 3: Summary (grouped by person: items + PPN + service per orang) -->
-    <div v-else-if="step === 'summary'" class="space-y-4">
-      <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/50">
-        <div v-for="(p, i) in computedParticipants" :key="i" :class="[
-          'rounded-lg p-3',
-          p.isMe ? 'bg-brand/10 dark:bg-brand/20' : 'bg-white dark:bg-slate-800/80',
-        ]">
-          <p class="mb-2 text-sm font-semibold text-slate-800 dark:text-slate-200">
-            {{ p.isMe ? t('split.you') : p.name }}
-          </p>
-          <div class="space-y-1 text-sm text-slate-600 dark:text-slate-400">
-            <div
-              v-for="(item, idx) in items.filter((i) => i.participant_name === p.name && i.name.trim() && i.price > 0)"
-              :key="idx" class="flex justify-between">
-              <span class="min-w-0 truncate pr-2">{{ item.name.trim() }}</span>
-              <span class="shrink-0 tabular-nums">{{ formatIDR(item.price) }}</span>
-            </div>
-          </div>
-          <div class="mt-2 space-y-1 border-t border-slate-200/80 pt-2 text-sm dark:border-slate-600/80">
-            <div class="flex justify-between">
-              <span class="text-slate-500 dark:text-slate-400">{{ t('split.subtotal') }}</span>
-              <span class="tabular-nums">{{ formatIDR(p.subtotal ?? 0) }}</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-slate-500 dark:text-slate-400">{{ t('split.taxLabel') }} ({{ taxPercent }}%)</span>
-              <span class="tabular-nums">{{ formatIDR(p.tax_share ?? 0) }}</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-slate-500 dark:text-slate-400">{{ t('split.serviceLabel') }} ({{ servicePercent
-                }}%)</span>
-              <span class="tabular-nums">{{ formatIDR(p.service_share ?? 0) }}</span>
-            </div>
-          </div>
-          <div class="mt-2 flex justify-between border-t border-slate-200 pt-2 font-medium dark:border-slate-600">
-            <span class="text-slate-700 dark:text-slate-300">{{ t('split.finalTotal') }}</span>
-            <span class="tabular-nums">{{ formatIDR(p.amount) }}</span>
-          </div>
-        </div>
-        <div class="mt-3 flex justify-between border-t-2 border-slate-200 pt-3 dark:border-slate-600">
-          <span class="font-medium text-slate-700 dark:text-slate-300">{{ t('split.finalTotal') }}</span>
-          <span class="font-semibold tabular-nums">{{ formatIDR(finalTotal) }}</span>
-        </div>
-        <div class="mt-3 flex justify-between border-t border-slate-200 pt-3 dark:border-slate-600">
-          <span class="font-medium text-brand">{{ t('split.yourPortion') }}</span>
-          <span class="font-bold tabular-nums text-brand">{{ formatIDR(myPortion) }}</span>
-        </div>
-      </div>
-      <BaseButton variant="primary" class="w-full font-semibold"
-        @click="editingSplitId ? handleUpdateSplit() : submitSplit()">
-        {{ t('split.createSplit') }}
-      </BaseButton>
-    </div>
-
-    <!-- Step 4: Success -->
-    <div v-else-if="step === 'success' && createdSplit" class="space-y-4">
-      <div class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
-        <p class="font-medium text-slate-900 dark:text-slate-100">{{ createdSplit.place_name || t('split.patungan') }}
+        </section>
+        <p
+          v-if="
+            !Number.isSafeInteger(subtotal) ||
+            items.some((i) => byItem && (!Number.isSafeInteger(i.qty) || (i.qty ?? 0) < 1))
+          "
+          class="text-sm text-red-700 dark:text-red-300"
+          role="alert"
+        >
+          {{ t('bill.invalid') }}
         </p>
-        <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-          {{ new Date(createdSplit.created_at).toLocaleDateString('id-ID', { dateStyle: 'long' }) }}
+      </template>
+      <BillFees
+        v-else-if="step === 'fees'"
+        v-model:tax="tax"
+        v-model:service="service"
+        v-model:equal="equalFees"
+        v-model:exempt="exempt"
+        v-model:discount="discount"
+        :subtotal="subtotal"
+      />
+      <template v-else-if="step === 'review'">
+        <BillReview
+          :people="shares"
+          :place="place"
+          :total="finalTotal"
+          :items="byItem ? items : undefined"
+        />
+        <label class="wallet">
+          <Wallet :size="19" /><span>{{ t('pocket.selectPocket') }}</span>
+          <select v-model="pocketId" :aria-label="t('pocket.selectPocket')">
+            <option v-for="p in pockets" :key="p.id" :value="p.id">
+              {{ p.icon }} {{ p.name }}
+            </option>
+          </select>
+        </label>
+        <p v-if="!pocket" role="alert" class="text-sm text-[var(--coffee)]">
+          {{ t('bill.unavailable') }}
         </p>
-        <div class="mt-3 space-y-2">
-          <div v-for="(p, i) in createdSplit.participants" :key="i" class="flex justify-between text-sm">
-            <span>{{ p.isMe ? t('split.you') : p.name }}</span>
-            <span class="tabular-nums">{{ formatIDR(p.amount) }}</span>
-          </div>
-        </div>
-        <div class="mt-3 border-t border-slate-200 pt-3 dark:border-slate-600">
-          <p class="font-semibold text-brand">{{ t('split.youPaid') }} {{ formatIDR(createdSplit.my_portion) }}</p>
-          <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            {{ t('split.totalBill') }}: {{ formatIDR(getSplitFinalTotal(createdSplit)) }}
-          </p>
-        </div>
-      </div>
-      <div class="flex flex-col gap-2">
-        <BaseButton variant="secondary" :disabled="savingImage" @click="handleSaveImage">
-          <font-awesome-icon :icon="['fas', 'image']" class="mr-2 h-4 w-4" />
-          {{ t('split.saveImage') }}
-        </BaseButton>
-        <BaseButton variant="secondary" @click="handleShareWhatsApp">
-          <font-awesome-icon :icon="['fab', 'whatsapp']" class="mr-2 h-4 w-4" />
-          {{ t('split.shareWhatsApp') }}
-        </BaseButton>
-        <BaseButton variant="ghost" @click="handleEdit">
-          <font-awesome-icon :icon="['fas', 'edit']" class="mr-2 h-4 w-4" />
-          {{ t('common.edit') }}
-        </BaseButton>
-        <BaseButton variant="primary" class="w-full" @click="handleDone">
-          {{ t('split.done') }}
-        </BaseButton>
-      </div>
+        <p v-else-if="missing" role="alert" class="text-sm text-red-700 dark:text-red-300">
+          {{ t('bill.short', { amount: formatIDR(missing) }) }}
+        </p>
+        <p v-else class="text-sm text-[var(--muted)]">{{ t('bill.post') }}</p>
+      </template>
+      <template v-else-if="saved">
+        <BillReview
+          :people="saved.participants"
+          :place="saved.place_name"
+          :total="getSplitTotal(saved)"
+          :items="saved.items"
+        />
+        <SplitShare :split="saved" />
+        <button type="button" class="text-action w-full" @click="reset(saved)">
+          <Pencil :size="16" />{{ t('bill.edit') }}
+        </button>
+      </template>
     </div>
-
     <template #footer>
-      <div v-if="step === 'items'" class="flex justify-end">
-        <BaseButton variant="primary" :disabled="!canProceedFromItems" @click="nextStep">
-          {{ t('common.continue') }}
-        </BaseButton>
+      <div v-if="step === 'form'" class="bill-next">
+        <div class="min-w-0 text-[13px] font-semibold [overflow-wrap:anywhere]" role="status">
+          <span
+            :class="custom && left < 0 ? 'text-red-700 dark:text-red-300' : 'text-[var(--muted)]'"
+            >{{ caption }}</span
+          >
+          <p v-if="!custom || !total" class="text-base font-bold tabular-nums">
+            {{ formatIDR(byItem ? subtotal : (shares.find((p) => p.isMe)?.amount ?? 0)) }}
+          </p>
+        </div>
+        <BaseButton :disabled="!validInput" @click="step = byItem ? 'fees' : 'review'"
+          >{{ t('common.continue') }}<ArrowRight class="ml-2" :size="18"
+        /></BaseButton>
       </div>
-      <div v-else-if="step === 'tax'" class="flex justify-between">
-        <BaseButton variant="ghost" @click="backStep">{{ t('nav.back') }}</BaseButton>
-        <BaseButton variant="primary" @click="nextStep">
-          {{ t('split.generateSplit') }}
-        </BaseButton>
+      <div v-else-if="step === 'done'" class="bill-next">
+        <BaseButton variant="ghost" @click="leave('close')">{{ t('split.done') }}</BaseButton>
+        <BaseButton @click="track">{{ t('bill.track') }}</BaseButton>
       </div>
-      <div v-else-if="step === 'summary'" class="flex justify-between">
-        <BaseButton variant="ghost" @click="backStep">{{ t('nav.back') }}</BaseButton>
+      <div v-else class="bill-next">
+        <BaseButton variant="ghost" :disabled="store.loading" @click="back">{{
+          t('nav.back')
+        }}</BaseButton>
+        <BaseButton v-if="step === 'fees'" :disabled="!validFees" @click="step = 'review'">{{
+          t('bill.review')
+        }}</BaseButton>
+        <BaseButton
+          v-else
+          :loading="store.loading"
+          :disabled="!pocket || !validFees || missing > 0"
+          @click="submit"
+          >{{ t('bill.save') }}</BaseButton
+        >
       </div>
     </template>
   </BottomSheet>
-
   <BottomSheet
-    :is-open="showSplitBillLimitInfoSheet"
-    :title="t('split.basicLimitTitle')"
-    :subtitle="t('split.basicLimitSubtitle')"
-    max-height="60"
-    @close="showSplitBillLimitInfoSheet = false"
+    :is-open="!!pending"
+    :title="t('bill.abandon')"
+    :overlay-z-index="220"
+    @close="pending = undefined"
   >
-    <div class="space-y-3">
-      <p class="text-sm text-slate-600 dark:text-slate-400">
-        {{ t('split.basicLimitDesc') }}
-      </p>
-      <p class="text-sm font-medium text-slate-800 dark:text-slate-200">
-        {{ t('split.basicLimitStatus', { used: splitBillUsageInfo.used, limit: splitBillUsageInfo.limit }) }}
-      </p>
-      <p v-if="!splitBillUsageInfo.canUse" class="text-sm text-amber-700 dark:text-amber-300">
-        {{ t('split.basicLimitWait', { days: splitBillUsageInfo.daysRemaining }) }}
-      </p>
-      <BaseButton class="w-full" @click="showSplitBillLimitInfoSheet = false">{{ t('split.done') }}</BaseButton>
+    <p class="mb-4 text-sm">{{ t('bill.abandonHint') }}</p>
+    <div class="grid grid-cols-2 gap-2">
+      <BaseButton variant="secondary" @click="pending = undefined">{{ t('bill.back') }}</BaseButton>
+      <BaseButton variant="danger" @click="pending && leave(pending, true)">{{
+        t('bill.leave')
+      }}</BaseButton>
+    </div>
+  </BottomSheet>
+  <BottomSheet
+    :is-open="limitInfo"
+    :title="t('split.basicLimitTitle')"
+    :overlay-z-index="220"
+    @close="limitInfo = false"
+  >
+    <div class="space-y-3 text-sm">
+      <p>{{ t('split.basicLimitDesc') }}</p>
+      <p>{{ t('split.basicLimitStatus', usage) }}</p>
+      <p v-if="!usage.canUse">{{ t('split.basicLimitWait', { days: usage.daysRemaining }) }}</p>
+      <BaseButton class="w-full" @click="limitInfo = false">{{ t('split.done') }}</BaseButton>
     </div>
   </BottomSheet>
 </template>
+
+<style scoped>
+@media (max-height: 760px) and (max-width: 420px) {
+  .split-body > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 10px;
+  }
+  .split-person {
+    padding-block: 5px;
+  }
+}
+.split-body {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.limit,
+.round,
+.text-action,
+.scan,
+.recent button,
+.shared {
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 22px;
+  font-weight: 650;
+  font-size: 13px;
+  color: var(--coffee);
+}
+.round {
+  flex: none;
+  background: var(--subtle);
+  color: var(--muted);
+}
+.limit {
+  padding: 0 10px;
+  background: var(--subtle);
+}
+.scan {
+  color: #412b1d;
+  flex: 1;
+  gap: 8px;
+}
+.scan:hover {
+  background: #ffffff42;
+}
+.big-money :deep(.field) {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: #492c1d;
+  gap: 4px;
+  margin: 0;
+}
+.big-money :deep(.field input:not([type='checkbox'])) {
+  font:
+    760 clamp(22px, 8.2cqw, 35px) 'Plus Jakarta Sans Variable',
+    sans-serif !important;
+  letter-spacing: -0.045em;
+  min-width: 0;
+  color: #302016;
+}
+.big-money :deep(.field input::placeholder) {
+  color: #432c1d;
+}
+.big-money :deep(.field button) {
+  background: #fff8;
+  border-radius: 50%;
+}
+.big-money :deep(.field > span) {
+  font-size: 19px;
+}
+.big-money.compact :deep(.field input:not([type='checkbox'])) {
+  font-size: clamp(16px, 5.5cqw, 24px) !important;
+}
+.split-body :deep(.field:has(input:focus-visible)),
+.place:focus-within,
+.qty-step:focus-within {
+  outline: 2px solid var(--coffee);
+  outline-offset: 1px;
+}
+.split-body :deep(.big-money .field:has(input:focus-visible)) {
+  outline-color: #624936;
+}
+.split-body :deep(.field input:focus-visible),
+.place input:focus-visible,
+.qty-step input:focus-visible {
+  outline: 0 !important;
+  box-shadow: none;
+}
+.split-body :deep(.big-money .field) {
+  border-radius: 12px;
+}
+.place,
+.wallet {
+  background: var(--subtle);
+  padding: 3px 14px;
+  border-radius: 16px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.place input,
+.profile input,
+.wallet select {
+  width: 0;
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  font-size: 16px;
+  color: var(--ink);
+  min-height: 44px;
+}
+.wallet {
+  flex-wrap: wrap;
+  font-size: 14px;
+  font-weight: 600;
+  gap: 6px;
+}
+.wallet select {
+  min-width: 110px;
+  max-width: 100%;
+  text-align: right;
+}
+.profile {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 14px;
+  min-height: 44px;
+}
+.profile input {
+  border-bottom: 1px dashed var(--line);
+}
+.profile .round {
+  background: transparent;
+  margin-right: -8px;
+}
+.count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 23px;
+  padding: 0 5px;
+  height: 23px;
+  color: var(--coffee);
+  border-radius: 12px;
+  font-size: 13px;
+  background: var(--subtle);
+}
+.recent {
+  display: flex;
+  gap: 6px;
+  overflow: auto;
+  scrollbar-width: none;
+  padding: 4px;
+}
+.recent button {
+  flex: none;
+  max-width: 75%;
+  padding: 0 12px;
+  background: var(--subtle);
+}
+.share {
+  max-width: 45%;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.split-person {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.split-person:last-of-type {
+  border: none;
+  padding-bottom: 0;
+}
+.custom-amount {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 6px;
+}
+.custom-amount .cash-input {
+  flex: 1;
+}
+.custom-amount :deep(label) {
+  position: absolute;
+  clip-path: inset(50%);
+  height: 1px;
+  width: 1px;
+}
+.custom-amount :deep(.field) {
+  margin: 0;
+}
+.line {
+  background: var(--subtle);
+  border-radius: 20px;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+.line-name,
+.line :deep(.field) {
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.line-name {
+  width: 0;
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  border-radius: 16px;
+  padding: 8px 12px;
+}
+.qty-step {
+  display: flex;
+  align-items: center;
+  background: var(--paper);
+  border-radius: 18px;
+}
+.qty-step input {
+  border: none;
+  border-radius: 14px;
+  padding: 0;
+  width: 49px;
+  min-height: 44px;
+  text-align: center;
+  background: transparent;
+  appearance: textfield;
+  font-weight: 600;
+}
+.qty-step input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.qty-step button {
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 20px;
+  color: var(--coffee);
+}
+.qty-step button:disabled {
+  opacity: 0.4;
+}
+.shared {
+  background: var(--paper);
+  padding-inline: 12px;
+  justify-self: start;
+}
+.shared[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+.bill-next {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.bill-next button {
+  min-height: 48px;
+  padding-inline: 14px;
+}
+.bill-next button:last-child {
+  flex: 1 0 45%;
+  max-width: 66%;
+}
+@container (max-width:315px) {
+  .profile {
+    gap: 5px;
+  }
+  .profile .bill-avatar {
+    width: 30px;
+    height: 30px;
+  }
+  .profile .share {
+    font-size: 13px;
+    max-width: 36%;
+  }
+  .big-money :deep(.field input:not([type='checkbox'])) {
+    font-size: 19px !important;
+  }
+  .big-money.compact :deep(.field input:not([type='checkbox'])) {
+    font-size: 16px !important;
+  }
+}
+</style>

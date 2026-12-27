@@ -47,6 +47,7 @@ function validateForm(): boolean {
 }
 
 async function handleSubmit() {
+  if (isSubmitting.value || loading.value) return
   if (!validateForm()) {
     return
   }
@@ -69,37 +70,32 @@ async function handleSubmit() {
   }
 }
 
-function handleKeydown(event: KeyboardEvent) {
-  if (event.key === 'Enter') {
-    handleSubmit()
-  }
-}
 </script>
 
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12 dark:bg-slate-900">
+  <div class="admin-gate">
     <div class="w-full max-w-md">
       <!-- Login Card -->
-      <div class="rounded-2xl border border-slate-200 bg-white p-8 shadow-lg dark:border-slate-700 dark:bg-slate-800">
+      <div class="card engraved">
         <!-- Header -->
         <div class="mb-8 text-center">
           <div class="mb-4 flex justify-center">
             <div
-              class="flex h-16 w-16 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-700">
-              <FontAwesomeIcon :icon="['fas', 'shield-halved']" class="text-2xl text-slate-600 dark:text-slate-300" />
+              class="flex size-16 items-center justify-center rounded-[22px] bg-[var(--latte)]">
+              <FontAwesomeIcon :icon="['fas', 'shield-halved']" class="text-2xl text-[#573722]" />
             </div>
           </div>
           <h1 class="mb-2 text-2xl font-bold text-slate-900 dark:text-slate-100">
-            Admin Login
+            Fanplanner Admin
           </h1>
           <p class="text-sm text-slate-600 dark:text-slate-400">
-            This area is restricted to administrators only.
+            Sign in with your administrator account.
           </p>
         </div>
 
         <!-- Error Message -->
         <div
-          v-if="error"
+          v-if="error" role="alert"
           class="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-400">
           <div class="flex items-start gap-2">
             <FontAwesomeIcon :icon="['fas', 'circle-exclamation']" class="mt-0.5 flex-shrink-0" />
@@ -118,18 +114,18 @@ function handleKeydown(event: KeyboardEvent) {
             :error="emailError"
             :disabled="loading || isSubmitting"
             autocomplete="email"
-            @keydown="handleKeydown" />
+            />
 
           <!-- Password Input -->
-          <BaseInput
+          <BaseInput class="admin-password"
             v-model="password"
-            type="password"
+            type="password" revealable
             label="Password"
             placeholder="Enter your password"
             :error="passwordError"
             :disabled="loading || isSubmitting"
             autocomplete="current-password"
-            @keydown="handleKeydown" />
+            />
 
           <!-- Submit Button -->
           <BaseButton
@@ -152,7 +148,7 @@ function handleKeydown(event: KeyboardEvent) {
       <div class="mt-6 text-center text-sm text-slate-500 dark:text-slate-400">
         <router-link
           to="/"
-          class="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200">
+          class="inline-flex min-h-11 items-center gap-1 text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200">
           <FontAwesomeIcon :icon="['fas', 'arrow-left']" />
           <span>Back to application</span>
         </router-link>

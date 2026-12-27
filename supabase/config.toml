@@ -20,3 +20,22 @@ entrypoint = "./functions/lemon-webhook/index.ts"
 # Specifies static files to be bundled with the function. Supports glob patterns.
 # For example, if you want to serve static HTML pages in your function:
 # static_files = [ "./functions/lemon-webhook/*.html" ]
+
+# These clients may use publishable (non-JWT) keys. The functions check
+# the license and device server-side before returning data or using AI.
+[functions.check-license]
+verify_jwt = false
+
+[functions.deactivate-license]
+verify_jwt = false
+
+[functions.minfan]
+verify_jwt = false
+
+# Local-first PWA. Subscription changes require a per-installation secret.
+[functions.push-subscription]
+verify_jwt = false
+
+# Called only by Cron with the dispatch secret from Vault.
+[functions.push-dispatch]
+verify_jwt = false

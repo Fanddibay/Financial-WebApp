@@ -11,10 +11,10 @@ function handleGoBack() {
 </script>
 
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12 dark:bg-slate-900">
+  <div class="admin-gate">
     <div class="w-full max-w-md text-center">
       <!-- Access Denied Card -->
-      <div class="rounded-2xl border border-slate-200 bg-white p-8 shadow-lg dark:border-slate-700 dark:bg-slate-800">
+      <div class="card engraved">
         <!-- Icon -->
         <div class="mb-6 flex justify-center">
           <div

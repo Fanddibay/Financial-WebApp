@@ -22,29 +22,8 @@ const {
   shortenToken,
 } = useAdminAuditLogs()
 
-// Quick fix SQL for copy button
-const quickFixSQL = `CREATE TABLE IF NOT EXISTS audit_logs (
-  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-  action VARCHAR(50) NOT NULL CHECK (action IN ('activate', 'deactivate', 'refund', 'create', 'update', 'system')),
-  license_token TEXT,
-  performed_by TEXT,
-  source VARCHAR(50) NOT NULL DEFAULT 'system' CHECK (source IN ('admin_panel', 'webhook', 'system')),
-  details TEXT,
-  created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
-
-ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "Allow SELECT on audit_logs for authenticated" ON audit_logs;
-DROP POLICY IF EXISTS "Allow INSERT on audit_logs for authenticated" ON audit_logs;
-
-CREATE POLICY "Allow SELECT on audit_logs for authenticated"
-ON audit_logs FOR SELECT TO authenticated USING (true);
-
-CREATE POLICY "Allow INSERT on audit_logs for authenticated"
-ON audit_logs FOR INSERT TO authenticated WITH CHECK (true);`
+// Read-only diagnostics. Authorization changes belong in reviewed migrations.
+const quickFixSQL = "select to_regclass('public.audit_logs'), to_regclass('public.license_tokens');"
 
 // Copy SQL to clipboard
 async function copySQLToClipboard() {
@@ -133,10 +112,10 @@ function getSourceColor(source: string): string {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-50 pb-20 dark:bg-slate-900">
+  <div class="admin-page reveal-section">
     <!-- Header -->
-    <div class="sticky top-0 z-10 border-b border-slate-200 bg-white/80 backdrop-blur dark:border-slate-700 dark:bg-slate-900/80">
-      <div class="mx-auto max-w-[430px] px-4 py-4">
+    <div class="admin-heading">
+      <div class="admin-section">
         <div class="mb-4">
           <h1 class="text-2xl font-bold text-slate-900 dark:text-slate-100">
             Audit Logs
@@ -147,28 +126,29 @@ function getSourceColor(source: string): string {
         </div>
 
         <!-- Filters -->
-        <div class="space-y-3">
+        <div class="admin-filters">
           <div class="relative">
             <FontAwesomeIcon
               :icon="['fas', 'magnifying-glass']"
               class="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400" />
             <BaseInput
               v-model="filters.search"
-              type="text"
+              type="search"
+              aria-label="Search logs"
               placeholder="Search logs..."
-              class="w-full pl-9" />
+              class="admin-search" />
           </div>
 
           <BaseSelect
             v-model="filters.action"
             :options="actionOptions"
-            label="Action Filter" />
+            aria-label="Action" />
         </div>
       </div>
     </div>
 
     <!-- Content -->
-    <div class="mx-auto max-w-[430px] px-4 py-4">
+    <div class="admin-section">
       <!-- Loading State -->
       <div v-if="loading && logs.length === 0" class="py-12 text-center">
         <FontAwesomeIcon :icon="['fas', 'spinner']" class="mb-4 text-3xl animate-spin text-slate-400" />
@@ -191,7 +171,7 @@ function getSourceColor(source: string): string {
             size="sm"
             :loading="loading"
             :disabled="loading"
-            @click="fetchAuditLogs"
+            @click="fetchAuditLogs()"
             class="w-full">
             <FontAwesomeIcon :icon="['fas', 'arrow-rotate-right']" />
             <span>Retry</span>
@@ -201,12 +181,12 @@ function getSourceColor(source: string): string {
           <p class="mb-2 text-xs font-medium text-red-900 dark:text-red-200">📋 Quick Fix Instructions:</p>
           <ol class="ml-4 list-decimal space-y-1.5 text-xs text-red-800 dark:text-red-300 mb-3">
             <li>Open <strong>Supabase Dashboard</strong> → <strong>SQL Editor</strong></li>
-            <li>Copy the SQL from: <code class="rounded bg-red-200 px-1.5 py-0.5 dark:bg-red-800 font-mono text-xs">supabase/create-audit-logs-simple.sql</code></li>
-            <li>Paste it into SQL Editor and click <strong>"Run"</strong></li>
+            <li>Copy the SQL from: <code class="rounded bg-red-200 px-1.5 py-0.5 dark:bg-red-800 font-mono text-xs">supabase/migrations/20261225000000_secure_licenses.sql</code></li>
+            <li>Ask the database owner to back up and apply the migration in staging first.</li>
             <li>Come back here and click <strong>"Retry"</strong> button below</li>
           </ol>
           <div class="mt-3 rounded border border-blue-300 bg-blue-50 p-3 dark:border-blue-700 dark:bg-blue-900/30">
-            <p class="text-xs font-medium text-blue-900 dark:text-blue-100 mb-2">💡 Or copy this SQL directly:</p>
+            <p class="text-xs font-medium text-blue-900 dark:text-blue-100 mb-2">💡 Check whether the two tables exist (read only)</p>
             <button
               @click="copySQLToClipboard"
               class="mb-2 rounded bg-blue-600 px-2 py-1 text-xs font-medium text-white transition hover:bg-blue-700">
@@ -233,7 +213,7 @@ function getSourceColor(source: string): string {
         </p>
       </div>
 
-      <!-- Table with horizontal scroll on mobile -->
+      <!-- The same rows stack into labelled cards on narrow screens. -->
       <div v-else class="overflow-x-auto -mx-4 px-4">
         <table class="w-full min-w-[800px] border-collapse">
           <thead class="bg-slate-100 dark:bg-slate-800">
@@ -261,7 +241,7 @@ function getSourceColor(source: string): string {
               :key="log.id || log.created_at"
               class="border-b border-slate-200 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-700/50">
               <!-- Action -->
-              <td class="px-3 py-4">
+              <td data-label="Action" class="px-3 py-4">
                 <div class="flex items-center gap-2">
                   <div
                     :class="[
@@ -277,7 +257,7 @@ function getSourceColor(source: string): string {
               </td>
 
               <!-- Token -->
-              <td class="px-3 py-4">
+              <td data-label="Token" class="px-3 py-4">
                 <code v-if="log.license_token" class="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-slate-900 dark:bg-slate-700 dark:text-slate-100">
                   {{ shortenToken(log.license_token) }}
                 </code>
@@ -285,14 +265,14 @@ function getSourceColor(source: string): string {
               </td>
 
               <!-- Performed By -->
-              <td class="px-3 py-4">
+              <td data-label="Performed By" class="px-3 py-4">
                 <span class="text-xs text-slate-600 dark:text-slate-400">
                   {{ log.performed_by || 'System' }}
                 </span>
               </td>
 
               <!-- Source -->
-              <td class="px-3 py-4">
+              <td data-label="Source" class="px-3 py-4">
                 <span
                   :class="[
                     'inline-flex rounded-full px-2 py-0.5 text-xs font-medium',
@@ -303,7 +283,7 @@ function getSourceColor(source: string): string {
               </td>
 
               <!-- Time -->
-              <td class="px-3 py-4">
+              <td data-label="Time" class="px-3 py-4">
                 <div class="flex flex-col">
                   <span class="text-xs text-slate-900 dark:text-slate-100">
                     {{ formatTimestamp(log.created_at) }}

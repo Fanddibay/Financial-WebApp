@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useToastStore } from '@/stores/toast'
 import type { ToastType } from '@/stores/toast'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
@@ -8,6 +9,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 defineOptions({ name: 'AppToast' })
 
 const router = useRouter()
+const { t } = useI18n()
 const toastStore = useToastStore()
 
 const toasts = computed(() => toastStore.toasts)
@@ -35,22 +37,22 @@ const boxStyles: Record<ToastType, string> = {
 }
 
 const iconStyles: Record<ToastType, string> = {
-  success: 'text-green-600 dark:text-green-400',
-  'transaction-income': 'text-green-600 dark:text-green-400',
+  success: 'text-green-700 dark:text-green-400',
+  'transaction-income': 'text-green-700 dark:text-green-400',
   error: 'text-red-600 dark:text-red-400',
   delete: 'text-red-600 dark:text-red-400',
   'transaction-expense': 'text-red-600 dark:text-red-400',
-  warning: 'text-amber-600 dark:text-amber-400',
+  warning: 'text-amber-700 dark:text-amber-400',
   info: 'text-blue-600 dark:text-blue-400',
 }
 
 const btnStyles: Record<ToastType, string> = {
-  success: 'text-green-600 dark:text-green-400 hover:bg-green-100 dark:hover:bg-green-900/30',
-  'transaction-income': 'text-green-600 dark:text-green-400 hover:bg-green-100 dark:hover:bg-green-900/30',
+  success: 'text-green-700 dark:text-green-400 hover:bg-green-100 dark:hover:bg-green-900/30',
+  'transaction-income': 'text-green-700 dark:text-green-400 hover:bg-green-100 dark:hover:bg-green-900/30',
   error: 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
   delete: 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
   'transaction-expense': 'text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30',
-  warning: 'text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/30',
+  warning: 'text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/30',
   info: 'text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/30',
 }
 
@@ -66,8 +68,8 @@ function toastIcon(type: ToastType): 'check-circle' | 'exclamation-triangle' | '
 <template>
   <Teleport to="body">
     <div
-      class="toast-container fixed left-5 right-20 pointer-events-none flex flex-col items-stretch gap-2"
-      :style="{ bottom: 'calc(5.5rem + env(safe-area-inset-bottom, 0px))', zIndex: 2147483647 }">
+      aria-live="polite"
+      class="toast-container pointer-events-none fixed mx-auto flex max-w-md flex-col items-stretch gap-2">
       <TransitionGroup name="toast" tag="div" class="flex flex-col items-stretch gap-2">
         <div
           v-for="toast in toasts"
@@ -89,9 +91,9 @@ function toastIcon(type: ToastType): 'check-circle' | 'exclamation-triangle' | '
             </p>
             <button
               type="button"
-              aria-label="Close"
+              :aria-label="t('common.close')"
               @click="toastStore.removeToast(toast.id)"
-              :class="['flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition', btnStyles[toast.type] ?? btnStyles.info]">
+              :class="['flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition', btnStyles[toast.type] ?? btnStyles.info]">
               <font-awesome-icon :icon="['fas', 'times']" class="h-4 w-4" />
             </button>
           </div>
@@ -100,12 +102,12 @@ function toastIcon(type: ToastType): 'check-circle' | 'exclamation-triangle' | '
               type="button"
               @click.stop="handleAction(toast)"
               :class="[
-                'w-full rounded-lg py-1.5 px-3 text-sm font-medium transition',
+                'w-full min-h-11 rounded-lg py-1.5 px-3 text-sm font-medium transition',
                 (toast.type === 'transaction-income' || toast.type === 'success')
-                  ? 'bg-green-600 text-white hover:bg-green-700 dark:bg-green-600 dark:hover:bg-green-500'
+                  ? 'bg-green-700 text-white hover:bg-green-800'
                   : (toast.type === 'transaction-expense' || toast.type === 'error' || toast.type === 'delete')
-                    ? 'bg-red-600 text-white hover:bg-red-700 dark:bg-red-600 dark:hover:bg-red-500'
-                    : 'bg-slate-600 text-white hover:bg-slate-700 dark:bg-slate-600 dark:hover:bg-slate-500',
+                    ? 'bg-red-700 text-white hover:bg-red-800'
+                    : 'bg-slate-700 text-white hover:bg-slate-800',
               ]">
               {{ toast.action.label }}
             </button>
@@ -117,19 +119,30 @@ function toastIcon(type: ToastType): 'check-circle' | 'exclamation-triangle' | '
 </template>
 
 <style scoped>
+.toast-container {
+  z-index: 2147483647;
+  inset-inline: max(16px, var(--safe-side));
+  bottom: calc(84px + max(10px, var(--safe-bottom)));
+}
+@media (min-width: 1051px) {
+  .toast-container { bottom: 24px }
+}
+[data-keyboard] .toast-container {
+  bottom: calc(100dvh - var(--visible-top) - var(--visible-height) + 8px);
+}
 .toast-enter-active,
 .toast-leave-active {
-  transition: all 0.3s ease;
+  transition: opacity .18s, transform .26s var(--ease-out);
 }
 
 .toast-enter-from {
   opacity: 0;
-  transform: translateY(-10px) scale(0.95);
+  transform: translateY(12px) scale(.98);
 }
 
 .toast-leave-to {
   opacity: 0;
-  transform: translateY(-10px) scale(0.95);
+  transform: translateY(8px) scale(.98);
 }
 
 .toast-move {

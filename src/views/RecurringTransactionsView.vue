@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { CalendarClock } from '@lucide/vue'
 import { computed, onMounted, ref } from 'vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
+import SegmentControl from '@/components/ui/SegmentControl.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import RecurringFormSheet from '@/components/recurring/RecurringFormSheet.vue'
 import ConfirmModal from '@/components/ui/ConfirmModal.vue'
@@ -12,7 +14,7 @@ import { useI18n } from 'vue-i18n'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import type { RecurringTransaction } from '@/types/recurring'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const recurringStore = useRecurringStore()
 const pocketStore = usePocketStore()
 const toast = useToastStore()
@@ -23,9 +25,11 @@ const showDeleteConfirm = ref(false)
 const deletingId = ref<string | null>(null)
 
 const items = computed(() => recurringStore.items)
-const sortedItems = computed(() =>
-  [...items.value].sort((a, b) => b.created_at.localeCompare(a.created_at)),
-)
+const status = ref('all')
+const sortedItems = computed(() => items.value.filter(item =>
+  status.value === 'all' || item.is_active === (status.value === 'active')
+).sort((a, b) => Number(b.is_active) - Number(a.is_active) ||
+  getNextDate(a).localeCompare(getNextDate(b))))
 
 function getFrequencyLabel(item: RecurringTransaction): string {
   switch (item.frequency) {
@@ -47,10 +51,12 @@ function getNextDate(item: RecurringTransaction): string {
 }
 
 function pocketName(id: string): string {
-  return pocketStore.getPocketById(id)?.name ?? '-'
+  const pocket = pocketStore.getPocketById(id)
+  return pocket?.type === 'main' && pocket.name === 'Main Pocket' ? t('pocket.mainPocket') : pocket?.name ?? '-'
 }
 
 function openCreate() {
+  status.value = 'all'
   editingId.value = null
   showFormSheet.value = true
 }
@@ -84,7 +90,7 @@ function toggleActive(item: RecurringTransaction) {
 }
 
 function formatDisplayDate(d: string): string {
-  return new Date(d).toLocaleDateString('id-ID', {
+  return new Date(d.slice(0,10) + 'T12:00:00').toLocaleDateString(locale.value, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -98,29 +104,31 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[430px] px-4 pb-32 pt-4">
+  <div class="fp-page">
     <PageHeader
       :title="t('recurring.title')"
       :subtitle="t('recurring.subtitle')"
       :show-back="true"
     >
       <template #right>
-        <BaseButton variant="primary" size="sm" @click="openCreate">
-          <font-awesome-icon :icon="['fas', 'plus']" class="mr-1.5 h-3 w-3" />
-          {{ t('recurring.createButton') }}
+        <BaseButton v-if="items.length" :aria-label="t('recurring.createButton')" variant="primary" size="sm" @click="openCreate">
+          <font-awesome-icon :icon="['fas', 'plus']" class="min-[420px]:mr-1.5 size-4" />
+          <span class="hidden min-[420px]:inline">{{ t('recurring.createButton') }}</span>
         </BaseButton>
       </template>
     </PageHeader>
 
-    <div class="pt-16">
+    <SegmentControl v-if="items.length" v-model="status" :label="t('recurring.title')"
+      :options="['all','active','paused'].map(value => ({value, label:t('mobile.'+value)}))" />
+    <div class="mt-4">
       <div v-if="sortedItems.length" class="space-y-3">
         <div
           v-for="item in sortedItems"
           :key="item.id"
-          class="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800"
+          class="card scheduled-item reveal-section flex items-center gap-2"
         >
           <div class="min-w-0 flex-1">
-            <p class="truncate font-semibold text-slate-900 dark:text-slate-100">
+            <p class="[overflow-wrap:anywhere] font-semibold text-slate-900 dark:text-slate-100">
               {{ item.name }}
             </p>
             <p
@@ -129,25 +137,26 @@ onMounted(() => {
                 item.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300',
               ]"
             >
-              {{ formatIDR(item.amount) }}
+              {{ item.type === 'income' ? '+' : '−' }}{{ formatIDR(item.amount) }}
             </p>
             <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               {{ getFrequencyLabel(item) }} · {{ pocketName(item.pocket_id) }}
             </p>
-            <p class="mt-0.5 text-xs text-slate-400 dark:text-slate-500">
-              {{ t('recurring.nextScheduled') }}: {{ formatDisplayDate(getNextDate(item)) }}
+            <p class="next-date">
+              <CalendarClock :size="15" class="shrink-0" /> <span class="sr-only">{{ t('recurring.nextScheduled') }}</span>
+              {{ item.is_active ? formatDisplayDate(getNextDate(item)) : t('mobile.paused') }}
             </p>
           </div>
           <div class="flex shrink-0 flex-col items-end gap-2">
             <button
               type="button"
               :class="[
-                'relative inline-flex h-8 w-14 shrink-0 rounded-full border-2 transition',
+                'relative items-center inline-flex h-8 w-14 shrink-0 rounded-full border-2 transition',
                 item.is_active
                   ? 'border-brand bg-brand'
                   : 'border-slate-300 bg-slate-200 dark:border-slate-600 dark:bg-slate-700',
               ]"
-              :aria-label="item.is_active ? t('recurring.active') : t('recurring.paused')"
+              role="switch" :aria-checked="item.is_active" :aria-label="t('mobile.active') + ' · ' + item.name"
               @click="toggleActive(item)"
             >
               <span
@@ -172,22 +181,23 @@ onMounted(() => {
                 :aria-label="t('common.delete')"
                 @click="confirmDelete(item.id)"
               >
-                <font-awesome-icon :icon="['fas', 'trash-alt']" class="h-4 w-4" />
+                <font-awesome-icon :icon="['fas', 'trash']" class="h-4 w-4" />
               </button>
             </div>
           </div>
         </div>
       </div>
 
+      <p v-else-if="items.length" class="card text-center" role="status">{{ t('mobile.noRoutine') }}</p>
       <div
         v-else
-        class="flex flex-col items-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 py-12 px-6 text-center dark:border-slate-700 dark:bg-slate-800/30"
+        class="flex flex-col items-center card py-12 text-center"
       >
         <span
-          class="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-slate-200 text-3xl dark:bg-slate-700"
+          class="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-brand-light text-brand-dark"
           aria-hidden="true"
         >
-          🗓
+          <CalendarClock :size="28" />
         </span>
         <h3 class="font-semibold text-slate-900 dark:text-slate-100">
           {{ t('recurring.emptyTitle') }}
@@ -220,3 +230,10 @@ onMounted(() => {
     @confirm="doDelete"
   />
 </template>
+
+<style scoped>
+.scheduled-item { overflow-wrap: anywhere }
+.scheduled-item button:not([role=switch]) { width:44px; height:44px; border-radius:50%; background:var(--subtle) }
+.scheduled-item [role=switch]::before { content:''; position:absolute; inset:-8px 0 }
+.next-date { display:inline-flex; gap:6px; align-items:center; margin-top:12px; background:var(--subtle); border-radius:14px; padding:6px 10px; font-size:13px; font-weight:570 }
+</style>

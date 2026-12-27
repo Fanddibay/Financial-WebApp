@@ -1,3 +1,4 @@
+import { localDate } from '@/utils/localDate'
 import type { Goal, InvestmentActivityEntry } from '@/types/goal'
 
 const ACTIVITY_STORAGE_KEY = 'financial_tracker_goal_investment_activity'
@@ -7,13 +8,16 @@ function generateId(): string {
 }
 
 function getActivityMap(): Record<string, InvestmentActivityEntry[]> {
-  try {
-    const stored = localStorage.getItem(ACTIVITY_STORAGE_KEY)
-    const raw = stored ? JSON.parse(stored) : {}
-    return typeof raw === 'object' && raw !== null ? raw : {}
-  } catch {
-    return {}
+  const raw = JSON.parse(localStorage.getItem(ACTIVITY_STORAGE_KEY) ?? '{}')
+  if (
+    !raw ||
+    Array.isArray(raw) ||
+    typeof raw !== 'object' ||
+    Object.values(raw).some((v) => !Array.isArray(v))
+  ) {
+    throw new Error('Data simulasi tidak valid. Data asli dipertahankan.')
   }
+  return raw
 }
 
 function saveActivityMap(map: Record<string, InvestmentActivityEntry[]>): void {
@@ -33,6 +37,7 @@ export function appendActivityEntry(
 ): void {
   const map = getActivityMap()
   const list = map[goalId] ?? []
+  if (list.some((a) => a.date === date)) return
   list.push({
     id: generateId(),
     goalId,
@@ -75,13 +80,13 @@ export function computeInvestmentState(
 
   for (const tx of transactions) {
     if (tx.goalId === goalId && tx.type === 'income') {
-      events.push({ type: 'deposit', date: tx.date.split('T')[0], amount: tx.amount })
+      events.push({ type: 'deposit', date: tx.date.slice(0, 10), amount: tx.amount })
     }
     if (tx.transferToGoalId === goalId && tx.type === 'transfer') {
-      events.push({ type: 'deposit', date: tx.date.split('T')[0], amount: tx.amount })
+      events.push({ type: 'deposit', date: tx.date.slice(0, 10), amount: tx.amount })
     }
     if (tx.goalId === goalId && tx.transferToPocketId && tx.type === 'transfer') {
-      events.push({ type: 'withdrawal', date: tx.date.split('T')[0], amount: tx.amount })
+      events.push({ type: 'withdrawal', date: tx.date.slice(0, 10), amount: tx.amount })
     }
   }
 
@@ -140,61 +145,42 @@ export function runDailySimulation(
   const rate = getDailyRate(goal.annualReturnPercentage)
   if (rate <= 0) return 0
 
-  const today = new Date().toISOString().split('T')[0]
-  const last = goal.lastReturnCalculationDate ?? goal.createdAt.split('T')[0]
+  const today = localDate()
+  const last = goal.lastReturnCalculationDate ?? localDate(new Date(goal.createdAt))
 
-  const allActivities = getActivityEntriesFn(goal.id)
-  const activitiesUpToLast = allActivities.filter((a) => a.date <= last)
-
-  let principal = 0
-  let simulated = 0
-
-  const events: TimelineEvent[] = []
+  if (last >= today || !Number.isFinite(rate)) return 0
+  const existing = getActivityEntriesFn(goal.id)
+  const posted = new Set(existing.map((a) => a.date))
+  const changes = new Map<string, number>()
+  function add(date: string, amount: number) {
+    changes.set(date, (changes.get(date) ?? 0) + amount)
+  }
   for (const tx of goalTransactions) {
-    if (tx.goalId === goal.id && tx.type === 'income') {
-      events.push({ type: 'deposit', date: tx.date.split('T')[0], amount: tx.amount })
-    }
-    if (tx.transferToGoalId === goal.id && tx.type === 'transfer') {
-      events.push({ type: 'deposit', date: tx.date.split('T')[0], amount: tx.amount })
-    }
-    if (tx.goalId === goal.id && tx.transferToPocketId && tx.type === 'transfer') {
-      events.push({ type: 'withdrawal', date: tx.date.split('T')[0], amount: tx.amount })
-    }
+    const date = tx.date.slice(0, 10)
+    if (tx.transferToGoalId === goal.id || (tx.goalId === goal.id && tx.type === 'income'))
+      add(date, tx.amount)
+    else if (tx.goalId === goal.id && tx.transferToPocketId) add(date, -tx.amount)
   }
-  for (const a of activitiesUpToLast) {
-    events.push({ type: 'daily_return', date: a.date, amount: a.amount })
-  }
-  events.sort((a, b) => a.date.localeCompare(b.date))
-
-  for (const e of events) {
-    if (e.type === 'deposit') principal += e.amount
-    else if (e.type === 'daily_return') simulated += e.amount
-    else {
-      const w = e.amount
-      const fromP = Math.min(w, principal)
-      principal -= fromP
-      simulated = Math.max(0, simulated - (w - fromP))
-    }
-  }
-
+  for (const entry of existing) add(entry.date, entry.amount)
+  let balance = 0
+  for (const [date, amount] of changes) if (date <= last) balance += amount
   let totalAdded = 0
-  const currentDate = new Date(last)
-  currentDate.setDate(currentDate.getDate() + 1)
-
-  const todayDate = new Date(today)
-
-  while (currentDate <= todayDate) {
-    const dateStr = currentDate.toISOString().split('T')[0]
-    const balance = principal + simulated
-    const dailyGrowth = Math.round(balance * rate)
-    if (dailyGrowth > 0) {
-      appendActivityFn(goal.id, dateStr, dailyGrowth, 'Daily Investment Return')
-      simulated += dailyGrowth
-      totalAdded += dailyGrowth
+  const current = new Date(last)
+  if (!Number.isFinite(current.getTime())) throw new Error('Tanggal simulasi tidak valid.')
+  while (current < new Date(today)) {
+    current.setUTCDate(current.getUTCDate() + 1)
+    const date = current.toISOString().slice(0, 10)
+    balance += changes.get(date) ?? 0
+    if (posted.has(date)) continue
+    const growth = Math.round(balance * rate)
+    if (growth > 0 && Number.isSafeInteger(growth)) {
+      appendActivityFn(goal.id, date, growth, 'Daily Investment Return')
+      balance += growth
+      totalAdded += growth
     }
-    updateGoalLastDateFn(goal.id, dateStr)
-    currentDate.setDate(currentDate.getDate() + 1)
   }
-
+  // Commit the cursor once, only after saving all the days. A retry will
+  // reuse already persisted dates if a write failed on the previous run.
+  updateGoalLastDateFn(goal.id, today)
   return totalAdded
 }

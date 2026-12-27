@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 335 308" fill="none">
+  <defs>
+    <linearGradient id="leather" x1="0" x2=".84" y2="1">
+      <stop stop-color="#494742"/><stop offset=".25" stop-color="#272624"/><stop offset=".6" stop-color="#111110"/><stop offset="1" stop-color="#353331"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1=".25" x2="1" y2=".58">
+      <stop stop-color="#c19465"/><stop offset=".24" stop-color="#ffebc9"/><stop offset=".55" stop-color="#c69e73"/><stop offset=".84" stop-color="#fceacb"/><stop offset="1" stop-color="#c59059"/>
+    </linearGradient>
+    <linearGradient id="cream" x1=".25" x2=".5" y2=".9">
+      <stop stop-color="#fff4e4"/><stop offset=".72" stop-color="#e1b893"/><stop offset="1" stop-color="#b68764"/>
+    </linearGradient>
+    <linearGradient id="bronze" x1=".15" x2=".52" y2=".86">
+      <stop stop-color="#dfba95"/><stop offset=".45" stop-color="#b98056"/><stop offset="1" stop-color="#714b30"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".45" y2=".75">
+      <stop stop-color="#ffffff" stop-opacity=".85"/><stop offset=".47" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#fff" stop-opacity=".36"/>
+    </linearGradient>
+    <filter id="shadow" x="-.35" y="-.4" width="1.8" height="2">
+      <feDropShadow dx="-5" dy="12" stdDeviation="12" flood-color="#47290d" flood-opacity=".28"/>
+      <feDropShadow dx="-1" dy="2" stdDeviation="2" flood-color="#301a0b" flood-opacity=".27"/>
+    </filter>
+    <filter id="texture"><feTurbulence type="fractalNoise" baseFrequency=".76" numOctaves="3" stitchTiles="stitch"/></filter>
+    <rect id="card" width="352" height="222" rx="21"/>
+    <clipPath id="bounds"><use xlink:href="#card"/></clipPath>
+    <path id="curve" d="M-85 286 C80 60 110 276 204 76 S380 34 415 -80" />
+    <g id="lines">
+      <use xlink:href="#curve"/>
+      <use xlink:href="#curve" transform="rotate(1 108 132)"/>
+      <use xlink:href="#curve" transform="rotate(2 108 132)"/>
+      <use xlink:href="#curve" transform="rotate(3 108 132)"/>
+      <use xlink:href="#curve" transform="rotate(4 108 132)"/>
+      <use xlink:href="#curve" transform="rotate(5 108 132)"/>
+    </g>
+    <g id="wave" stroke="url(#gold)" stroke-width=".62" opacity=".78">
+      <use xlink:href="#lines" transform="rotate(-28 108 132)"/>
+      <use xlink:href="#lines" transform="rotate(-22 108 132)"/>
+      <use xlink:href="#lines" transform="rotate(-16 108 132)"/>
+      <use xlink:href="#lines" transform="rotate(-10 108 132)"/>
+      <use xlink:href="#lines" transform="rotate(-4 108 132)"/>
+      <use xlink:href="#lines" transform="rotate(2 108 132)"/>
+      <use xlink:href="#lines" transform="rotate(8 108 132)"/>
+      <use xlink:href="#lines" transform="rotate(14 108 132)"/>
+      <use xlink:href="#lines" transform="rotate(20 108 132)"/>
+      <use xlink:href="#lines" transform="rotate(26 108 132)"/>
+      <use xlink:href="#lines" transform="rotate(32 108 132)"/>
+    </g>
+  </defs>
+  <g filter="url(#shadow)" transform="translate(30 125) rotate(-24)">
+    <use xlink:href="#card" fill="url(#bronze)" stroke="url(#edge)" stroke-width="1.6"/>
+    <g clip-path="url(#bounds)"><use xlink:href="#wave" transform="translate(95 -95) rotate(42)"/></g>
+  </g>
+  <g filter="url(#shadow)" transform="translate(49 86) rotate(-9)">
+    <use xlink:href="#card" fill="url(#cream)" stroke="url(#edge)" stroke-width="1.6"/>
+    <path d="M0 30h352v39H0z" fill="#6d4829" opacity=".45"/>
+    <g clip-path="url(#bounds)"><use xlink:href="#card" filter="url(#texture)" opacity=".11"/></g>
+  </g>
+  <g filter="url(#shadow)" transform="translate(87 68) rotate(13)">
+    <use xlink:href="#card" fill="url(#leather)" stroke="url(#edge)" stroke-width="1.7"/>
+    <g clip-path="url(#bounds)">
+      <use xlink:href="#wave" transform="translate(18 -3)"/>
+      <use xlink:href="#card" filter="url(#texture)" opacity=".1"/>
+    </g>
+    <g transform="translate(26 22) scale(1.35)">
+      <path fill="url(#gold)" d="M0 23V7a7 7 0 0 1 7-7h15a7 7 0 0 1-7 7H7v9a7 7 0 0 1-7 7ZM9 16a7 7 0 0 1 7-7h4a7 7 0 0 1-7 7z"/>
+    </g>
+    <g transform="translate(28 89)" stroke="#865d39" stroke-width=".85">
+      <rect width="47" height="36" rx="7" fill="url(#gold)" stroke="#f1ddc7"/>
+      <path d="M0 12h14l5-5V0M0 24h14l5 5v7M14 12v12M47 12H33l-5-5V0M47 24H33l-5 5v7M33 12v12M19 7h9m-9 22h9"/>
+      <path d="M56 15q2 3 0 6m4-9q4 6 0 12m4-15q6 9 0 18m4-21q8 12 0 24" stroke="#f2dec1" stroke-width="1.8" stroke-linecap="round"/>
+    </g>
+    <g fill="#f6e2ca"><circle cx="30" cy="174" r="3"/><circle cx="44" cy="174" r="3"/><circle cx="58" cy="174" r="3"/><circle cx="72" cy="174" r="3"/></g>
+  </g>
+</svg>

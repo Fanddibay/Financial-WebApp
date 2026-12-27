@@ -1,69 +1,62 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
-import type { NotificationPeriod } from '@/composables/useNotification'
+import { ref } from 'vue'
 
-const STORAGE_KEY_READ_IDS = 'fanplanner_notification_read_ids'
-const STORAGE_KEY_DELETED_IDS = 'fanplanner_notification_deleted_ids'
+const READ = 'fanplanner_notification_read_ids'
+const HIDDEN = 'fanplanner_notification_deleted_ids'
 
-function loadStringSet(key: string): Set<string> {
+function load(key: string): Set<string> {
   try {
-    const raw = localStorage.getItem(key)
-    if (!raw) return new Set()
-    const arr = JSON.parse(raw) as unknown
-    return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : [])
+    const list: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+    if (Array.isArray(list)) return new Set(list.filter(x => typeof x === 'string'))
   } catch {
-    return new Set()
+    // The inbox can still work in memory when storage is unavailable.
   }
+  return new Set()
 }
 
-function saveStringSet(key: string, set: Set<string>) {
+function save(key: string, ids: Set<string>) {
   try {
-    localStorage.setItem(key, JSON.stringify([...set]))
-  } catch {
-    // ignore
+    localStorage.setItem(key, JSON.stringify([...ids]))
+  } catch { /* Private browsing or storage full. */ }
+}
+
+// Replace only the earlier version of this day's alert. Never touch the ledger.
+function replaceDay(ids: Set<string>, id: string) {
+  for (const previous of ids) {
+    if (previous.slice(0, 10) === id.slice(0, 10)) ids.delete(previous)
   }
+  ids.add(id)
 }
 
 export const useNotificationStore = defineStore('notification', () => {
-  const showHistorySheet = ref(false)
-  const historyPeriod = ref<NotificationPeriod | null>(null)
+  const view = ref<'inbox' | 'settings' | null>(null)
+  const read = ref(load(READ))
+  const hidden = ref(load(HIDDEN))
 
-  const readIds = ref<Set<string>>(loadStringSet(STORAGE_KEY_READ_IDS))
-  const deletedIds = ref<Set<string>>(loadStringSet(STORAGE_KEY_DELETED_IDS))
-
-  function openHistorySheet(period: NotificationPeriod | null) {
-    historyPeriod.value = period
-    showHistorySheet.value = true
+  // Older versions stored YYYY-MM-DD without a transaction revision.
+  function contains(set: Set<string>, id: string) {
+    return set.has(id) || set.has(id.slice(0, 10))
   }
 
-  function closeHistorySheet() {
-    showHistorySheet.value = false
-    historyPeriod.value = null
+  function markRead(...ids: string[]) {
+    ids.forEach(id => replaceDay(read.value, id))
+    save(READ, read.value)
   }
-
-  function markAsRead(id: string) {
-    readIds.value = new Set(readIds.value).add(id)
-    saveStringSet(STORAGE_KEY_READ_IDS, readIds.value)
+  function hide(id: string) {
+    replaceDay(hidden.value, id)
+    save(HIDDEN, hidden.value)
   }
-
-  function deleteNotification(id: string) {
-    deletedIds.value = new Set(deletedIds.value).add(id)
-    saveStringSet(STORAGE_KEY_DELETED_IDS, deletedIds.value)
+  function undo(id: string) {
+    hidden.value.delete(id)
+    save(HIDDEN, hidden.value)
   }
-
-  const isRead = computed(() => (id: string) => readIds.value.has(id))
-  const isDeleted = computed(() => (id: string) => deletedIds.value.has(id))
-
+  function sync(event: StorageEvent) {
+    if (event.key === READ) read.value = load(READ)
+    if (event.key === HIDDEN) hidden.value = load(HIDDEN)
+  }
   return {
-    showHistorySheet,
-    historyPeriod,
-    readIds,
-    deletedIds,
-    openHistorySheet,
-    closeHistorySheet,
-    markAsRead,
-    deleteNotification,
-    isRead,
-    isDeleted,
+    view, markRead, hide, undo, sync,
+    isRead: (id: string) => contains(read.value, id),
+    isHidden: (id: string) => contains(hidden.value, id),
   }
 })

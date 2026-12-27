@@ -1,0 +1,115 @@
+Tahap,Tema,Keadaan,Jumlah pelanggaran otomatis,Aturan yang dilanggar,Perlu penilaian kontras,Perlu penilaian takarir,Masalah tata letak terdeteksi
+Awal,Gelap,account,2,"color-contrast (1), label-content-name-mismatch (1)",13,0,0
+Awal,Gelap,backup,1,label-content-name-mismatch (1),11,0,0
+Awal,Gelap,bills,1,label-content-name-mismatch (1),4,0,0
+Awal,Gelap,chat,1,label-content-name-mismatch (1),10,0,0
+Awal,Gelap,edit,2,label-content-name-mismatch (2),13,0,0
+Awal,Gelap,goal,2,"color-contrast (1), label-content-name-mismatch (1)",8,0,0
+Awal,Gelap,help,1,label-content-name-mismatch (1),11,0,0
+Awal,Gelap,history,1,label-content-name-mismatch (1),7,0,0
+Awal,Gelap,home,1,label-content-name-mismatch (1),10,0,0
+Awal,Gelap,inbox,1,label-content-name-mismatch (1),12,0,0
+Awal,Gelap,input,1,label-content-name-mismatch (1),10,0,0
+Awal,Gelap,login,0,,7,0,0
+Awal,Gelap,manual,9,label-content-name-mismatch (9),23,0,0
+Awal,Gelap,pockets,1,label-content-name-mismatch (1),15,0,0
+Awal,Gelap,profile,1,label-content-name-mismatch (1),13,0,0
+Awal,Gelap,recurring,1,label-content-name-mismatch (1),0,0,0
+Awal,Gelap,report,2,"label-content-name-mismatch (1), role-img-alt (1)",14,0,0
+Awal,Gelap,scan,2,label-content-name-mismatch (2),19,0,0
+Awal,Gelap,scanbill,0,,0,0,0
+Awal,Gelap,scanreview,9,label-content-name-mismatch (9),20,0,0
+Awal,Gelap,split,2,label-content-name-mismatch (2),18,0,0
+Awal,Gelap,text,2,label-content-name-mismatch (2),19,0,0
+Awal,Gelap,textreview,2,label-content-name-mismatch (2),18,0,0
+Awal,Gelap,zoom,9,label-content-name-mismatch (9),46,0,0
+Awal,Terang,account,2,"color-contrast (1), label-content-name-mismatch (1)",13,0,0
+Awal,Terang,backup,1,label-content-name-mismatch (1),11,0,0
+Awal,Terang,bills,1,label-content-name-mismatch (1),4,0,0
+Awal,Terang,chat,1,label-content-name-mismatch (1),10,0,0
+Awal,Terang,edit,2,label-content-name-mismatch (2),13,0,0
+Awal,Terang,goal,2,"color-contrast (1), label-content-name-mismatch (1)",8,0,0
+Awal,Terang,help,1,label-content-name-mismatch (1),11,0,0
+Awal,Terang,history,1,label-content-name-mismatch (1),7,0,0
+Awal,Terang,home,1,label-content-name-mismatch (1),10,0,0
+Awal,Terang,inbox,1,label-content-name-mismatch (1),12,0,0
+Awal,Terang,input,1,label-content-name-mismatch (1),10,0,0
+Awal,Terang,login,0,,7,0,0
+Awal,Terang,manual,9,label-content-name-mismatch (9),23,0,0
+Awal,Terang,pockets,1,label-content-name-mismatch (1),15,0,0
+Awal,Terang,profile,1,label-content-name-mismatch (1),13,0,0
+Awal,Terang,recurring,1,label-content-name-mismatch (1),0,0,0
+Awal,Terang,report,2,"label-content-name-mismatch (1), role-img-alt (1)",14,0,0
+Awal,Terang,scan,2,label-content-name-mismatch (2),19,0,0
+Awal,Terang,scanbill,0,,0,0,0
+Awal,Terang,scanreview,9,label-content-name-mismatch (9),20,0,0
+Awal,Terang,split,2,label-content-name-mismatch (2),18,0,0
+Awal,Terang,text,2,label-content-name-mismatch (2),19,0,0
+Awal,Terang,textreview,2,label-content-name-mismatch (2),18,0,0
+Awal,Terang,zoom,9,label-content-name-mismatch (9),46,0,0
+Rilis,Gelap,account,0,,9,0,0
+Rilis,Gelap,backup,0,,0,0,0
+Rilis,Gelap,bad,0,,3,0,0
+Rilis,Gelap,bills,0,,4,0,0
+Rilis,Gelap,chat,0,,0,0,0
+Rilis,Gelap,edit,0,,13,0,0
+Rilis,Gelap,filled,0,,4,0,0
+Rilis,Gelap,goal,0,,8,0,0
+Rilis,Gelap,help,0,,0,1,0
+Rilis,Gelap,history,0,,7,0,0
+Rilis,Gelap,home,0,,10,0,0
+Rilis,Gelap,import,0,,0,0,0
+Rilis,Gelap,inbox,0,,2,0,0
+Rilis,Gelap,input,0,,0,0,0
+Rilis,Gelap,install,0,,4,0,0
+Rilis,Gelap,invalid,0,,0,0,0
+Rilis,Gelap,line,0,,4,0,0
+Rilis,Gelap,login,0,,7,0,0
+Rilis,Gelap,manual,0,,23,0,0
+Rilis,Gelap,pan,0,,0,0,0
+Rilis,Gelap,plan,0,,0,0,0
+Rilis,Gelap,pockets,0,,15,0,0
+Rilis,Gelap,profile,0,,9,0,0
+Rilis,Gelap,recurring,0,,0,0,0
+Rilis,Gelap,report,0,,14,0,0
+Rilis,Gelap,scan,0,,1,0,0
+Rilis,Gelap,scanbill,0,,0,0,0
+Rilis,Gelap,scanreview,0,,2,0,0
+Rilis,Gelap,single,0,,4,0,0
+Rilis,Gelap,split,0,,8,0,0
+Rilis,Gelap,text,0,,3,0,0
+Rilis,Gelap,textreview,0,,3,0,0
+Rilis,Gelap,zoom,0,,0,0,0
+Rilis,Terang,account,0,,9,0,0
+Rilis,Terang,backup,0,,0,0,0
+Rilis,Terang,bad,0,,3,0,0
+Rilis,Terang,bills,0,,4,0,0
+Rilis,Terang,chat,0,,0,0,0
+Rilis,Terang,edit,0,,13,0,0
+Rilis,Terang,filled,0,,4,0,0
+Rilis,Terang,goal,0,,8,0,0
+Rilis,Terang,help,0,,0,1,0
+Rilis,Terang,history,0,,7,0,0
+Rilis,Terang,home,0,,10,0,0
+Rilis,Terang,import,0,,0,0,0
+Rilis,Terang,inbox,0,,2,0,0
+Rilis,Terang,input,0,,0,0,0
+Rilis,Terang,install,0,,4,0,0
+Rilis,Terang,invalid,0,,0,0,0
+Rilis,Terang,line,0,,4,0,0
+Rilis,Terang,login,0,,7,0,0
+Rilis,Terang,manual,0,,23,0,0
+Rilis,Terang,pan,0,,0,0,0
+Rilis,Terang,plan,0,,0,0,0
+Rilis,Terang,pockets,0,,15,0,0
+Rilis,Terang,profile,0,,9,0,0
+Rilis,Terang,recurring,0,,0,0,0
+Rilis,Terang,report,0,,14,0,0
+Rilis,Terang,scan,0,,1,0,0
+Rilis,Terang,scanbill,0,,0,0,0
+Rilis,Terang,scanreview,0,,2,0,0
+Rilis,Terang,single,0,,4,0,0
+Rilis,Terang,split,0,,8,0,0
+Rilis,Terang,text,0,,3,0,0
+Rilis,Terang,textreview,0,,3,0,0
+Rilis,Terang,zoom,0,,0,0,0

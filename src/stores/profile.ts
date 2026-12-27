@@ -51,7 +51,7 @@ export const useProfileStore = defineStore('profile', () => {
         return {
           name: (rest.name as string) ?? 'User',
           phone: (rest.phone as string) ?? '',
-          notificationsEnabled: (rest.notificationsEnabled as boolean) ?? true,
+          notificationsEnabled: rest.notificationsEnabled === true,
           notificationFrequency: (rest.notificationFrequency as NotificationFrequency) ?? 'daily',
           notificationCustomDays: typeof rest.notificationCustomDays === 'number' ? Math.max(1, Math.min(365, rest.notificationCustomDays)) : 3,
           notificationTime: typeof rest.notificationTime === 'string' && /^\d{2}:\d{2}$/.test(rest.notificationTime as string) ? (rest.notificationTime as string) : '09:00',
@@ -65,7 +65,7 @@ export const useProfileStore = defineStore('profile', () => {
     return {
       name: 'User',
       phone: '',
-      notificationsEnabled: true,
+      notificationsEnabled: false,
       notificationFrequency: 'daily' as NotificationFrequency,
       notificationCustomDays: 3,
       notificationTime: '09:00',
@@ -98,6 +98,7 @@ export const useProfileStore = defineStore('profile', () => {
   return {
     profile,
     updateProfile,
+    reloadProfile: () => { profile.value = getInitialProfile() },
   }
 })
 

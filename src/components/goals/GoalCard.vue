@@ -28,7 +28,7 @@ const progressPercent = computed(() => {
 
 const baseClasses = computed(() => {
   const color = props.goal.color
-  const classes = 'flex flex-col items-stretch gap-3 rounded-xl border-2 p-4 transition '
+  const classes = 'flex flex-col items-stretch gap-5 rounded-[20px] border p-3 sm:p-5 transition '
   if (props.disabled) {
     return classes + 'cursor-not-allowed opacity-60 border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/30'
   }
@@ -50,7 +50,7 @@ function handleClick() {
 </script>
 
 <template>
-  <button type="button" class="w-full text-left" :class="baseClasses" :style="cardStyle" :aria-disabled="disabled"
+  <button type="button" class="wallet-tile engraved w-full min-w-0 text-left [overflow-wrap:anywhere]" :class="baseClasses" :style="cardStyle" :aria-disabled="disabled"
     @click="handleClick">
     <!-- Top row: icon (left), progress (right) -->
     <div class="flex items-start justify-between gap-2">
@@ -71,7 +71,7 @@ function handleClick() {
     </div>
     <!-- Goal name + balance -->
     <div class="min-w-0 space-y-0.5">
-      <p class="truncate text-base font-bold"
+      <p class="line-clamp-2 text-base font-bold leading-snug"
         :class="hasCustomColor ? (darkBg ? 'text-white' : 'text-slate-900') : 'text-slate-900 dark:text-slate-100'">
         {{ goal.name }}
       </p>

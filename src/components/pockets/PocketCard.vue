@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Pocket } from '@/types/pocket'
 import { formatIDR } from '@/utils/currency'
-import { isDarkColor } from '@/utils/pocketColors'
+import { DEFAULT_POCKET_COLOR, isDarkColor } from '@/utils/pocketColors'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { useI18n } from 'vue-i18n'
 
@@ -32,7 +32,7 @@ const typeLabel = computed(() => {
 
 const baseClasses = computed(() => {
   const color = props.pocket.color
-  const classes = 'flex flex-col items-stretch gap-3 rounded-xl border-2 p-4 transition '
+  const classes = 'flex flex-col items-stretch gap-5 rounded-[20px] border p-3 sm:p-5 transition '
   if (props.disabled) {
     return classes + 'cursor-not-allowed opacity-60 border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/30'
   }
@@ -41,7 +41,8 @@ const baseClasses = computed(() => {
 
 const cardStyle = computed(() => {
   if (props.disabled || !props.pocket.color) return undefined
-  return { backgroundColor: props.pocket.color, borderColor: props.pocket.color }
+  const color = props.pocket.color === DEFAULT_POCKET_COLOR ? '#efddcb' : props.pocket.color
+  return { backgroundColor: color, borderColor: color }
 })
 
 function handleClick() {
@@ -56,7 +57,7 @@ function handleClick() {
 <template>
   <button
     type="button"
-    class="w-full text-left"
+    class="wallet-tile engraved w-full min-w-0 text-left [overflow-wrap:anywhere]"
     :class="baseClasses"
     :style="cardStyle"
     :aria-disabled="disabled"
@@ -65,7 +66,7 @@ function handleClick() {
     <!-- Top row: icon (left), kategori pocket (right) -->
     <div class="flex items-start justify-between gap-2">
       <div
-        class="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-2xl"
+        class="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xl"
         :class="pocket.color && !disabled ? (darkBg ? 'bg-white/20' : 'bg-white/80 shadow-sm') : 'bg-slate-100 dark:bg-slate-700'"
       >
         {{ pocket.icon }}
@@ -77,7 +78,7 @@ function handleClick() {
         </span>
       </div>
       <span
-        class="shrink-0 text-xs font-medium"
+        class="min-w-0 truncate text-xs font-medium"
         :class="hasCustomColor ? (darkBg ? 'text-white/90' : 'text-slate-800') : 'text-slate-600 dark:text-slate-400'"
       >
         {{ typeLabel }}
@@ -86,10 +87,10 @@ function handleClick() {
     <!-- Nama pocket + saldo -->
     <div class="min-w-0 space-y-0.5">
       <p
-        class="truncate text-base font-bold"
+        class="line-clamp-2 text-base font-bold leading-snug"
         :class="hasCustomColor ? (darkBg ? 'text-white' : 'text-slate-900') : 'text-slate-900 dark:text-slate-100'"
       >
-        {{ pocket.name }}
+        {{ pocket.type === 'main' && pocket.name === 'Main Pocket' ? t('pocket.mainPocket') : pocket.name }}
       </p>
       <p
         class="text-sm"

@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
-import BaseSelect from '@/components/ui/BaseSelect.vue'
+import SegmentControl from '@/components/ui/SegmentControl.vue'
 import IconPicker from '@/components/pockets/IconPicker.vue'
 import PocketColorPicker from '@/components/pockets/PocketColorPicker.vue'
 import { POCKET_TYPE_OPTIONS } from '@/utils/pocketIcons'
@@ -81,14 +81,17 @@ function submit() {
         </label>
         <IconPicker v-model="icon" />
       </div>
-      <BaseSelect v-model="type" :label="t('pocket.pocketType')" :options="typeOptions" />
+      <div>
+        <p class="mb-2 text-sm font-semibold">{{ t('pocket.pocketType') }}</p>
+        <SegmentControl v-model="type" :label="t('pocket.pocketType')" :options="typeOptions" />
+      </div>
       <PocketColorPicker v-model="color" />
       <div>
         <p class="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
           {{ t('pocket.preview') }}
         </p>
         <div
-          class="flex items-center gap-3 rounded-xl border-2 p-3"
+          class="engraved flex items-center gap-3 rounded-2xl border-2 p-4"
           :style="previewStyle"
         >
           <div

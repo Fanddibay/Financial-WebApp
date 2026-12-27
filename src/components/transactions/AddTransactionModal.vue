@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { SquarePen, ScanLine, Keyboard, ChevronRight } from '@lucide/vue'
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import BaseButton from '@/components/ui/BaseButton.vue'
+import ConfirmModal from '@/components/ui/ConfirmModal.vue'
+import { useEntrySave } from '@/composables/useEntrySave'
+import { useProfileStore } from '@/stores/profile'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import AlertModal from '@/components/ui/AlertModal.vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
@@ -45,9 +48,11 @@ const pocketStore = usePocketStore()
 const goalStore = useGoalStore()
 const txStore = useTransactionStore()
 const tokenStore = useTokenStore()
-const { categories, createTransaction, fetchTransactions } = useTransactions()
-const { successThenRedirect } = useAddTransactionFlow()
-const { getActivePockets } = usePocketLimits()
+const profile = useProfileStore()
+const { saving, duplicateDialog, saveEntries, saveError } = useEntrySave()
+const { categories, fetchTransactions } = useTransactions()
+const { successThenRedirect, dismissFeedback } = useAddTransactionFlow()
+const { getActivePockets, getActiveGoals } = usePocketLimits()
 
 const showScanner = ref(false)
 const showTextInput = ref(false)
@@ -59,8 +64,7 @@ const searchGoalQuery = ref('')
 const destinationTab = ref<'pocket' | 'goal'>('pocket')
 const originRoute = ref('')
 
-const showInsufficientBalanceModal = ref(false)
-const insufficientBalanceMessage = ref('')
+const failure = ref('')
 
 const activePockets = computed(() =>
   getActivePockets(pocketStore.pockets, tokenStore.isLicenseActive),
@@ -106,7 +110,10 @@ const filteredPocketsForSelect = computed(() => {
   return list.filter((p) => p.name.toLowerCase().includes(q))
 })
 
-const goalsWithBalances = computed(() => goalStore.goalsWithBalances)
+const goalsWithBalances = computed(() => {
+  const active = new Set(getActiveGoals(goalStore.goals, tokenStore.isLicenseActive).map(g => g.id))
+  return goalStore.goalsWithBalances.filter(g => active.has(g.id))
+})
 
 const filteredGoalsForSelect = computed(() => {
   const q = searchGoalQuery.value.trim().toLowerCase()
@@ -133,7 +140,9 @@ const sheetSubtitle = computed(() => {
   if (isGoalSelected.value) {
     return t('goal.addTransactionToGoalDesc')
   }
-  return t('transaction.addTransactionDesc')
+  const pocket = pocketStore.getPocketById(effectivePocketId.value)
+  if (!pocket) return t('transaction.addTransactionDesc')
+  return pocket.type === 'main' && pocket.name === 'Main Pocket' ? t('pocket.mainPocket') : pocket.name
 })
 
 const showOptionsView = computed(
@@ -145,6 +154,8 @@ watch(
   () => props.isOpen,
   (open) => {
     if (open) {
+      failure.value = ''
+      dismissFeedback()
       originRoute.value = route.fullPath
       pocketStore.fetchPockets()
       goalStore.fetchGoals()
@@ -205,57 +216,22 @@ function handleAddByText() {
   showTextInput.value = true
 }
 
-async function handleScanComplete(data: Omit<TransactionFormData, 'pocketId'>) {
+async function handleScanComplete(data: TransactionFormData | TransactionFormData[]) {
+  if (saving.value || !showScanner.value || effectiveGoalId.value) return
+  const pocketId = effectivePocketId.value
+  const entries = (Array.isArray(data) ? data : [data]).map(row => ({ ...row, pocketId }))
   try {
-    const pocketId = effectivePocketId.value
-    const goalId = effectiveGoalId.value || undefined
-    await createTransaction({ ...data, pocketId, ...(goalId && { goalId }) })
-    fetchTransactions()
+    if (!await saveEntries(entries)) return
+    tokenStore.recordReceiptScan()
     showScanner.value = false
     emit('close')
-    const type = data.type as 'income' | 'expense'
-    const pl: AddTransactionPayload = goalId
-      ? { goalId, amount: data.amount, type }
-      : { pocketId, amount: data.amount, type }
-    successThenRedirect(originRoute.value || '/', pl)
-  } catch (error: unknown) {
-    const err = error as Error & { currentBalance?: number; amount?: number }
-    if (err.message === 'INSUFFICIENT_POCKET_BALANCE' && err.currentBalance != null && err.amount != null) {
-      insufficientBalanceMessage.value = t('pocket.insufficientBalanceMessage', {
-        balance: formatIDR(err.currentBalance),
-        amount: formatIDR(err.amount),
-      })
-      showInsufficientBalanceModal.value = true
-      return
-    }
-    console.error('Error creating transaction:', error)
-  }
-}
-
-async function handleScanCompleteMultiple(
-  data: Omit<TransactionFormData, 'pocketId'>[],
-) {
-  try {
-    const pocketId = effectivePocketId.value
-    const goalId = effectiveGoalId.value || undefined
-    for (const d of data) {
-      await createTransaction({ ...d, pocketId, ...(goalId && { goalId }) })
-    }
-    fetchTransactions()
-    showScanner.value = false
-    emit('close')
-    successThenRedirect(originRoute.value || '/', { multi: true, count: data.length })
-  } catch (error: unknown) {
-    const err = error as Error & { currentBalance?: number; amount?: number }
-    if (err.message === 'INSUFFICIENT_POCKET_BALANCE' && err.currentBalance != null && err.amount != null) {
-      insufficientBalanceMessage.value = t('pocket.insufficientBalanceMessage', {
-        balance: formatIDR(err.currentBalance),
-        amount: formatIDR(err.amount),
-      })
-      showInsufficientBalanceModal.value = true
-      return
-    }
-    console.error('Error creating transactions:', error)
+    const row = entries[0]!
+    const payload: AddTransactionPayload = entries.length > 1
+      ? { multi: true, count: entries.length }
+      : { pocketId, amount: row.amount, type: row.type === 'income' ? 'income' : 'expense' }
+    await successThenRedirect(originRoute.value || '/', payload)
+  } catch (error) {
+    failure.value = saveError(error)
   }
 }
 
@@ -267,10 +243,6 @@ function handleClose() {
   selectedGoalId.value = null
   destinationTab.value = 'pocket'
   emit('close')
-}
-
-function handleCancel() {
-  handleClose()
 }
 
 function backToSelectPocket() {
@@ -355,10 +327,10 @@ function handleTextInputSubmit(payload?: AddTransactionPayload) {
         </div>
         <div class="min-w-0 flex-1">
           <p class="truncate font-semibold text-slate-900 dark:text-slate-100">
-            {{ p.name }}
+            {{ p.type === 'main' && p.name === 'Main Pocket' ? t('pocket.mainPocket') : p.name }}
           </p>
           <p class="text-sm text-slate-500 dark:text-slate-400">
-            {{ formatIDR(p.balance) }}
+            {{ profile.profile.showBalance ? formatIDR(p.balance) : '••••••' }}
           </p>
         </div>
         <span class="shrink-0 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -390,9 +362,9 @@ function handleTextInputSubmit(payload?: AddTransactionPayload) {
               {{ g.name }}
             </p>
             <p class="text-sm text-slate-500 dark:text-slate-400">
-              {{ formatIDR(g.currentBalance) }} / {{ formatIDR(g.targetAmount) }}
+              {{ profile.profile.showBalance ? formatIDR(g.currentBalance) + ' / ' + formatIDR(g.targetAmount) : '••••••' }}
             </p>
-            <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+            <div v-if="profile.profile.showBalance" class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
               <div
                 class="h-full bg-brand transition-all"
                 :style="{ width: `${Math.min(100, (g.currentBalance / g.targetAmount) * 100)}%` }"
@@ -423,78 +395,71 @@ function handleTextInputSubmit(payload?: AddTransactionPayload) {
         </p>
       </div>
       <div class="space-y-2">
-        <BaseCard>
+        <BaseCard class="method first-method">
           <button type="button"
-            class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800"
+            class="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition hover:bg-slate-50 dark:hover:bg-slate-700"
             @click="handleAddByForm">
-            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-100 dark:bg-blue-900/30">
-              <font-awesome-icon :icon="['fas', 'edit']" class="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f5e8da] text-[#745439]">
+              <SquarePen :size="20" />
             </div>
             <div class="min-w-0 flex-1">
               <h3 class="font-semibold text-slate-900 dark:text-slate-100">
                 {{ t('transaction.addViaForm') }}
               </h3>
               <p class="mt-0.5 text-sm leading-snug text-slate-500 dark:text-slate-400">
-                {{ t('transaction.addViaFormDesc') }}
+                {{ t('entry.inputHint') }}
               </p>
             </div>
-            <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-4 w-4 shrink-0 text-slate-400" />
+            <ChevronRight :size="20" />
           </button>
         </BaseCard>
         <!-- Scan and text-input disabled for Goals; text-input also disabled for Investment goals -->
-        <BaseCard v-if="!effectiveGoalId">
+        <BaseCard class="method" v-if="!effectiveGoalId">
           <button type="button"
-            class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800"
+            class="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition hover:bg-slate-50 dark:hover:bg-slate-700"
             @click="handleAddByScan">
             <div
-              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
-              <font-awesome-icon :icon="['fas', 'camera']" class="h-4 w-4 text-green-600 dark:text-green-400" />
+              class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f5e8da] text-[#745439]">
+              <ScanLine :size="20" />
             </div>
             <div class="min-w-0 flex-1">
               <h3 class="font-semibold text-slate-900 dark:text-slate-100">
                 {{ t('transaction.scanReceipt') }}
               </h3>
               <p class="mt-0.5 text-sm leading-snug text-slate-500 dark:text-slate-400">
-                {{ t('transaction.scanReceiptDesc') }}
+                {{ t('entry.scanHint') }}
               </p>
             </div>
-            <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-4 w-4 shrink-0 text-slate-400" />
+            <ChevronRight :size="20" />
           </button>
         </BaseCard>
-        <BaseCard v-if="!isLockedInvestmentGoal">
+        <BaseCard class="method" v-if="!isLockedInvestmentGoal">
           <button type="button"
-            class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800"
+            class="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition hover:bg-slate-50 dark:hover:bg-slate-700"
             @click="handleAddByText">
             <div
-              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-purple-100 dark:bg-purple-900/30">
-              <font-awesome-icon :icon="['fas', 'keyboard']" class="h-4 w-4 text-purple-600 dark:text-purple-400" />
+              class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f5e8da] text-[#745439]">
+              <Keyboard :size="20" />
             </div>
             <div class="min-w-0 flex-1">
               <h3 class="font-semibold text-slate-900 dark:text-slate-100">
                 {{ t('transaction.textInput') }}
               </h3>
               <p class="mt-0.5 text-sm leading-snug text-slate-500 dark:text-slate-400">
-                {{ t('transaction.textInputDesc') }}
+                {{ t(isGoalSelected ? 'entry.exampleGoal' : 'entry.textHint') }}
               </p>
             </div>
-            <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-4 w-4 shrink-0 text-slate-400" />
+            <ChevronRight :size="20" />
           </button>
         </BaseCard>
       </div>
     </div>
 
-    <template v-if="showOptionsView" #footer>
-      <div class="flex justify-end">
-        <BaseButton variant="secondary" @click="handleCancel">
-          {{ t('common.cancel') }}
-        </BaseButton>
-      </div>
-    </template>
   </BottomSheet>
 
-  <ReceiptScanner :is-open="showScanner" :categories="categories" @close="showScanner = false"
+  <ReceiptScanner :is-open="showScanner" :saving="saving" :categories="categories" @close="showScanner = false"
     @navigate-away="handleClose" @scan-complete="handleScanComplete"
-    @scan-complete-multiple="handleScanCompleteMultiple" />
+    @scan-complete-multiple="handleScanComplete" />
   <TextInputModal
     :is-open="showTextInput"
     :locked-pocket-id="effectivePocketId"
@@ -505,11 +470,26 @@ function handleTextInputSubmit(payload?: AddTransactionPayload) {
     @submit-complete="handleTextInputSubmit"
   />
 
-  <AlertModal
-    :is-open="showInsufficientBalanceModal"
-    :title="t('pocket.insufficientBalanceTitle')"
-    :message="insufficientBalanceMessage"
-    variant="warning"
-    @close="showInsufficientBalanceModal = false"
-  />
+  <ConfirmModal v-bind="duplicateDialog" />
+  <AlertModal :is-open="!!failure" :title="t('transaction.saveFailed')" :message="failure"
+    variant="warning" @close="failure = ''" />
 </template>
+
+<style scoped>
+.method { border-radius: 17px; padding: 0; box-shadow: none }
+.first-method { background: color-mix(in srgb, var(--latte) 38%, var(--paper)); border-color: transparent }
+.first-method button > div:first-child { background: var(--ink); color: var(--paper) }
+.method button:hover { background: color-mix(in srgb,var(--latte) 24%,var(--paper)) }
+.method button > svg { color: var(--muted); transition: transform .2s var(--ease-out) }
+.method button:hover > svg { transform: translateX(3px) }
+.first-method p { color: var(--muted) }
+:global(.dark .first-method) { background: #3b3027 }
+.method h3 { letter-spacing: -.02em; font-weight: 700 }
+.method p { font-size: 13px }
+@media (max-height: 510px) and (orientation: landscape) {
+  .method button { padding: 4px 12px }
+  .method h3 { font-size: 14px }
+  .method p { margin: 0; font-size: 12px }
+  .method button > div:first-child { width: 36px; height: 36px }
+}
+</style>

@@ -1,378 +1,359 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { ArrowUp, ArrowUpRight, ChartNoAxesColumn, Check, Copy, Lightbulb, Sparkles, Target, Trash2, Wallet, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
+import { useDialogFocus } from '@/composables/useDialogFocus'
 import { useChatStore } from '@/stores/chat'
 import { useTransactionStore } from '@/stores/transaction'
 import { useGoalStore } from '@/stores/goal'
 import { usePocketStore } from '@/stores/pocket'
-
 import { useTokenStore } from '@/stores/token'
 import { usePaymentModalStore } from '@/stores/paymentModal'
-import { analyzeFinancialData } from '@/services/financialAI'
+import { formatIDR } from '@/utils/currency'
+import { activityReport } from '@/services/chatActivity'
+import type { ChatContext, ChatMessage } from '@/types/chat'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import ConfirmModal from '@/components/ui/ConfirmModal.vue'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 
 const { t, locale } = useI18n()
-const showClearChatConfirm = ref(false)
-const chatStore = useChatStore()
-const transactionStore = useTransactionStore()
-const goalStore = useGoalStore()
-const pocketStore = usePocketStore()
-
-const tokenStore = useTokenStore()
-const paymentModalStore = usePaymentModalStore()
-
-const inputMessage = ref('')
-const messagesEnd = ref<HTMLElement | null>(null)
-const limitError = ref<string | null>(null)
-const showLimitInfo = ref(false)
-const showInsights = ref(true)
-const showSuggestionsModal = ref(false)
-
-const insightQuestions = computed(() => [
-  t('chat.suggestions.question1'),
-  t('chat.suggestions.question2'),
-  t('chat.suggestions.question3'),
-  t('chat.suggestions.question4'),
-  t('chat.suggestions.question5'),
-  t('chat.suggestions.question6'),
-  t('chat.suggestions.question7'),
-  t('chat.suggestions.question8'),
+const chat = useChatStore()
+const ledger = useTransactionStore()
+const goals = useGoalStore()
+const pockets = usePocketStore()
+const token = useTokenStore()
+const payments = usePaymentModalStore()
+const panel = useDialogFocus(() => chat.isOpen, () => chat.closeChat())
+const thread = ref<HTMLElement>()
+const input = ref<HTMLTextAreaElement>()
+const draft = ref('')
+const sheet = ref<'suggestions' | 'clear' | 'limit'>()
+const promptSearch = ref('')
+const suggestions = computed(() => Array.from({length:8},(_,i)=>t('chat.suggestions.question'+(i+1)))
+  .filter(prompt=>prompt.toLowerCase().includes(promptSearch.value.trim().toLowerCase())))
+watch(sheet,()=>{promptSearch.value = ''})
+const copied = ref('')
+const copyFailed = ref(false)
+const count = ref(40)
+const messages = computed(() => chat.messages.slice(-count.value))
+const hasConversation = computed(() => chat.messages.length > 1 || chat.messages[0]?.role === 'user')
+const questions = computed(() => [
+  { icon: ChartNoAxesColumn, text: t('chat.month') },
+  { icon: Wallet, text: t('chat.suggestions.question7') },
+  { icon: Target, text: t('chat.suggestions.question2') },
 ])
+const clock = computed(() => new Intl.DateTimeFormat(locale.value === 'id' ? 'id-ID' : 'en-GB', {
+  hour: '2-digit', minute: '2-digit',
+}))
 
-const hasMessages = computed(() => chatStore.messages.length > 0)
-
-function scrollToBottom() {
-  nextTick(() => {
-    if (messagesEnd.value) {
-      messagesEnd.value.scrollIntoView({ behavior: 'smooth' })
-    }
-  })
+async function context(message: string): Promise<ChatContext> {
+  const language = locale.value === 'en' ? 'en' : 'id'
+  const report = activityReport(message, ledger.transactions, language)
+  if (report) return { locale: language, report }
+  const { analyzeFinancialData } = await import('@/services/financialAI')
+  const balances = ledger.pocketBalances
+  const total = (map: Record<string, number>) => Object.values(map).reduce((a, b) => a + b, 0)
+  return {
+    locale: language,
+    transactions: analyzeFinancialData(ledger.transactions),
+    totalAssets: total(balances) + total(goals.goalDisplayBalances),
+    pockets: pockets.pockets.map(p => ({
+      name: p.type === 'main' && p.name === 'Main Pocket' ? t('pocket.mainPocket') : p.name,
+      balance: balances[p.id] ?? 0,
+    })),
+    goals: goals.goalsWithBalances.map(g => ({
+      name: g.name, icon: g.icon, type: g.type, annualReturnPercentage: g.annualReturnPercentage,
+      currentBalance: g.currentBalance, targetAmount: g.targetAmount,
+      progressPercent: g.targetAmount ? Math.min(100, Math.round(g.currentBalance * 100 / g.targetAmount)) : 0,
+    })),
+  }
 }
 
-onMounted(() => {
-  scrollToBottom()
-})
+function resize() {
+  const el = input.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = el.scrollHeight + 'px'
+}
 
-// Auto-scroll when new messages arrive
-watch(() => chatStore.messages.length, () => {
-  scrollToBottom()
-})
+function scrollLatest(animate = false) {
+  const el = thread.value
+  if (!el) return
+  const last = el.querySelector<HTMLElement>('article:last-of-type')
+  const top = last ? Math.min(last.offsetTop - 12, el.scrollHeight - el.clientHeight) : 0
+  const smooth = animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  el.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' })
+}
 
-// Saat "Aktifkan" diklik di payment modal (dari fitur mana pun), tutup semua modal dan jendela chat
-watch(() => paymentModalStore.closeAllModalsTrigger, () => {
-  showLimitInfo.value = false
-  showSuggestionsModal.value = false
-  showClearChatConfirm.value = false
-  chatStore.closeChat()
+watch(() => chat.isOpen, async open => {
+  sheet.value = undefined
+  if (!open) return
+  goals.fetchGoals()
+  await nextTick()
+  resize()
+  scrollLatest()
 })
+watch(() => payments.closeAllModalsTrigger, () => chat.closeChat())
 
-async function handleSend() {
-  if (!inputMessage.value.trim() || chatStore.loading) {
+async function earlier() {
+  const el = thread.value
+  if (!el) return
+  const previousHeight = el.scrollHeight
+  count.value += 40
+  await nextTick()
+  el.scrollTop = el.scrollHeight - previousHeight
+}
+
+async function send(question?: string) {
+  const message = (question ?? draft.value).trim()
+  if (!message || chat.loading) return
+  if (!token.canUseChat()) {
+    sheet.value = 'limit'
     return
   }
-
-  // Check license/usage limit
-  if (!tokenStore.canUseChat()) {
-    limitError.value = t('chat.limitReachedMessage')
-    setTimeout(() => {
-      limitError.value = null
-    }, 5000)
-    return
-  }
-
-  limitError.value = null
-  const message = inputMessage.value.trim()
-  inputMessage.value = ''
-
-  // Get comprehensive financial context using financial analysis
-  const analysis = analyzeFinancialData(transactionStore.transactions)
-  const goalsForContext = goalStore.goalsWithBalances.map((g) => ({
-    name: g.name,
-    icon: g.icon,
-    currentBalance: g.currentBalance ?? 0,
-    targetAmount: g.targetAmount,
-    progressPercent: g.targetAmount > 0 ? Math.min(100, Math.round(((g.currentBalance ?? 0) / g.targetAmount) * 100)) : 0,
-    type: g.type,
-    annualReturnPercentage: g.annualReturnPercentage,
-  }))
-
-  const pocketBal = transactionStore.pocketBalances
-  const pocketsTotal = Object.values(pocketBal).reduce((s, n) => s + n, 0)
-  const goalsTotal = Object.values(goalStore.goalDisplayBalances).reduce((s, n) => s + n, 0)
-  const totalAssets = pocketsTotal + goalsTotal
-  const pocketsList = pocketStore.pockets.map((p) => ({
-    name: p.name,
-    balance: pocketBal[p.id] ?? 0,
-  }))
-
-  const context = {
-    locale: (locale.value === 'en' ? 'en' : 'id') as 'id' | 'en',
-    goals: goalsForContext,
-    totalAssets,
-    pockets: pocketsList,
-    transactions: {
-      totalIncome: analysis.totalIncome,
-      totalExpenses: analysis.totalExpenses,
-      balance: analysis.balance,
-      incomeCount: analysis.incomeCount,
-      expenseCount: analysis.expenseCount,
-      categoryBreakdown: analysis.categoryBreakdown,
-      topSpendingCategories: analysis.topSpendingCategories,
-      overspendingCategories: analysis.overspendingCategories,
-      averageDailyExpense: analysis.averageDailyExpense,
-      savingsRate: analysis.savingsRate,
-      monthlyTrends: analysis.monthlyTrends,
-      weeklyTrends: analysis.weeklyTrends,
-    },
-  }
-
-  await chatStore.sendMessage(message, context)
-  // Record usage after successful send
-  tokenStore.recordChatMessage()
-  scrollToBottom()
+  sheet.value = undefined
+  if (!question) draft.value = ''
+  const response = chat.sendMessage(message, () => context(message))
+  await nextTick()
+  resize()
+  scrollLatest()
+  if (await response) token.recordChatMessage()
+  else if (!draft.value) draft.value = message
+  await nextTick()
+  resize()
+  scrollLatest(true)
 }
 
-function handleKeyPress(e: KeyboardEvent) {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault()
-    handleSend()
+function enter(event: KeyboardEvent) {
+  if (event.shiftKey || event.isComposing) return
+  event.preventDefault()
+  void send()
+}
+
+async function copy(message: ChatMessage) {
+  copyFailed.value = false
+  try {
+    await navigator.clipboard.writeText(message.content.replace(/\*\*(.+?)\*\*/g, '$1'))
+    copied.value = message.id
+  } catch {
+    copyFailed.value = true
   }
 }
 
-
-
-// Confirm reset action
-function handleResetConfirm() {
-  chatStore.clearHistory()
-  showInsights.value = true
-  showClearChatConfirm.value = false
-}
-function handleQuestionClick(question: string) {
-  inputMessage.value = question
-  handleSend()
-}
-
-function handleReset() {
-  showClearChatConfirm.value = true
-}
-// Navigate to profile and close everything
-function onActivateLicense() {
-  showLimitInfo.value = false
-  paymentModalStore.openPaymentModal()
-}
-
-function handleSuggestionClick(question: string) {
-  handleQuestionClick(question)
-  showSuggestionsModal.value = false
+function upgrade() {
+  sheet.value = undefined
+  chat.closeChat()
+  payments.openPaymentModal()
 }
 </script>
 
 <template>
-  <div v-if="chatStore.isOpen"
-    class="fixed bottom-4 right-0 left-0 sm:left-auto sm:right-4 z-50 flex h-[calc(88vh-5rem)] sm:h-[600px] w-full sm:w-full sm:max-w-md flex-col rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
-    <!-- Header -->
-    <div
-      class="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 bg-brand px-4 py-3 rounded-t-2xl sm:rounded-t-2xl">
-      <div class="flex items-center gap-2">
-        <div class="flex h-8 w-8 items-center justify-center rounded-full bg-white/20 text-white">
-          <font-awesome-icon :icon="['fas', 'wallet']" />
-        </div>
-        <div>
-          <h3 class="font-semibold text-white">{{ t('chat.headerTitle') }}</h3>
-          <p class="text-xs text-white/80">{{ t('chat.headerSubtitle') }}</p>
-        </div>
-      </div>
-      <div class="flex items-center gap-2">
-        <!-- Delete Icon -->
-        <BaseButton variant="ghost" size="sm" @click="handleReset" class="text-white hover:bg-white/20"
-          title="Clear Chat">
-          <font-awesome-icon :icon="['fas', 'trash']" />
-        </BaseButton>
-
-        <BaseButton variant="ghost" size="sm" @click="chatStore.closeChat" class="text-white hover:bg-white/20">
-          <font-awesome-icon :icon="['fas', 'times']" />
-        </BaseButton>
-      </div>
-    </div>
-
-    <!-- Messages -->
-    <div class="flex-1 space-y-4 overflow-y-auto p-4 bg-slate-50 dark:bg-slate-800">
-      <div v-if="!hasMessages" class="flex h-full flex-col items-center justify-center text-center px-4 py-8">
-        <div class="space-y-4 w-full max-w-xs">
-          <div class="flex justify-center">
-            <div
-              class="flex h-16 w-16 items-center justify-center rounded-full bg-brand/10 dark:bg-brand/20 shadow-sm animate-pulse-slow">
-              <font-awesome-icon :icon="['fas', 'comments']" class="text-brand text-2xl" />
+  <Transition name="minfan">
+    <div v-if="chat.isOpen" class="chat-veil" @click.self="chat.closeChat">
+      <section ref="panel" role="dialog" aria-modal="true" aria-labelledby="minfan-title" tabindex="-1"
+        class="chat-panel flex flex-col overflow-hidden">
+        <header class="flex shrink-0 items-center gap-2 border-b border-[var(--line)] py-3 pl-5 pr-3">
+          <span class="minfan-symbol"><Sparkles :size="19" /></span>
+          <div class="min-w-0 flex-1 pl-1">
+            <h2 id="minfan-title" class="text-lg font-bold leading-6">MinFan</h2>
+            <p class="text-xs text-[var(--muted)]">{{ t('chat.headerSubtitle') }}</p>
+          </div>
+          <button v-if="hasConversation" class="chat-icon" :aria-label="t('chat.clearHistoryTitle')" :disabled="chat.loading" @click="sheet = 'clear'"><Trash2 :size="18" /></button>
+          <button class="chat-icon bg-[var(--subtle)]" :aria-label="t('common.close')" @click="chat.closeChat"><X :size="20" /></button>
+        </header>
+        <div ref="thread" class="thread relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+          <div v-if="!hasConversation" class="welcome-chat">
+            <div class="spark"><Sparkles :size="31" /></div>
+            <h3 class="text-center text-[23px] font-bold leading-tight">{{ t('chat.emptyTitle') }}</h3>
+            <p class="mx-auto mt-2 max-w-[265px] text-center text-sm leading-5 text-[var(--muted)]">{{ t('chat.emptySubtitle') }}</p>
+            <div class="mt-6 space-y-2">
+              <button v-for="q in questions" :key="q.text" class="question" @click="send(q.text)">
+                <span><component :is="q.icon" :size="18" /></span>
+                <span class="flex-1">{{ q.text }}</span>
+                <ArrowUpRight :size="17" class="text-[var(--muted)]" />
+              </button>
             </div>
           </div>
-
-          <div>
-            <p class="text-slate-800 dark:text-slate-200 font-semibold text-lg">{{ t('chat.emptyTitle') }}</p>
-            <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">{{ t('chat.emptySubtitle') }}</p>
-          </div>
-
-          <!-- Insights Section -->
-          <div class="pt-4 border-t border-slate-200 dark:border-slate-700">
-            <button @click="showInsights = !showInsights"
-              class="flex items-center justify-center gap-2 text-xs font-medium text-slate-400 hover:text-brand transition-colors mx-auto mb-3">
-              <span>{{ t('chat.insightsButtonLabel') }}</span>
-              <font-awesome-icon :icon="['fas', showInsights ? 'chevron-up' : 'chevron-down']" />
-            </button>
-
-            <Transition enter-active-class="transition-all duration-300 ease-out"
-              enter-from-class="opacity-0 -translate-y-2" enter-to-class="opacity-100 translate-y-0"
-              leave-active-class="transition-all duration-200 ease-in" leave-from-class="opacity-100 translate-y-0"
-              leave-to-class="opacity-0 -translate-y-2">
-              <div v-if="showInsights" class="flex flex-wrap justify-center gap-2">
-                <button v-for="(question, index) in insightQuestions" :key="index"
-                  @click="handleQuestionClick(question)"
-                  class="px-3 py-1.5 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-full text-xs text-slate-600 dark:text-slate-300 hover:border-brand hover:text-brand dark:hover:text-brand hover:bg-brand/5 transition-all shadow-sm">
-                  {{ question }}
+          <div v-else role="log" aria-live="polite" aria-relevant="additions" :aria-label="t('chat.headerTitle')">
+            <button v-if="count < chat.messages.length" class="mx-auto block text-sm font-semibold text-[var(--coffee)]" @click="earlier">{{ t('chat.earlier') }}</button>
+            <article v-for="message in messages" :key="message.id" :class="message.role">
+              <div v-if="message.report && (message.report.income || message.report.spending)" class="bubble report engraved">
+                <h4>{{ message.report.title }}</h4>
+                <dl>
+                  <div><dt>{{ t('inbox.income') }}</dt><dd>{{ formatIDR(message.report.income) }}</dd></div>
+                  <div><dt>{{ t('inbox.expense') }}</dt><dd>{{ formatIDR(message.report.spending) }}</dd></div>
+                  <div class="font-bold"><dt>{{ t('chat.net') }}</dt><dd>{{ formatIDR(message.report.income - message.report.spending) }}</dd></div>
+                </dl>
+                <template v-if="message.report.categories.length">
+                  <h4>{{ t('chat.largest') }}</h4>
+                  <div v-for="category in message.report.categories" :key="category.name" class="ranking">
+                    <div><span>{{ category.name }}</span><span>{{ formatIDR(category.amount) }}</span></div>
+                    <div class="bar"><span :style="{ width: (category.amount / message.report.spending) * 100 + '%' }"></span></div>
+                  </div>
+                </template>
+              </div>
+              <div v-else class="bubble">
+                <template v-if="message.role === 'assistant'">
+                  <template v-for="(part, i) in message.content.split(/(\*\*[^*\n]+\*\*)/g)" :key="i">
+                    <strong v-if="i % 2">{{ part.slice(2,-2) }}</strong><template v-else>{{ part }}</template>
+                  </template>
+                </template>
+                <template v-else>{{ message.content }}</template>
+              </div>
+              <div class="message-meta">
+                <time v-if="Number.isFinite(Date.parse(message.timestamp))" :datetime="message.timestamp">{{ clock.format(new Date(message.timestamp)) }}</time>
+                <button v-if="message.role === 'assistant'" class="chat-icon" :aria-label="t('chat.copy')" @click="copy(message)">
+                  <component :is="copied === message.id ? Check : Copy" :size="15" />
                 </button>
               </div>
-            </Transition>
+            </article>
+            <div v-if="chat.loading" role="status" class="thinking"><Sparkles :size="16" /> {{ t('chat.thinking') }}</div>
           </div>
         </div>
-      </div>
-
-      <div v-for="message in chatStore.messages" :key="message.id" :class="[
-        'flex',
-        message.role === 'user' ? 'justify-end' : 'justify-start',
-      ]">
-        <div :class="[
-          'max-w-[85%] sm:max-w-[80%] rounded-2xl px-4 py-3',
-          message.role === 'user'
-            ? 'bg-brand text-white rounded-br-sm'
-            : 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 rounded-bl-sm shadow-sm',
-        ]">
-          <p class="text-sm whitespace-pre-wrap leading-relaxed">{{ message.content }}</p>
-          <p :class="[
-            'mt-1.5 text-xs',
-            message.role === 'user' ? 'text-white/70' : 'text-slate-500 dark:text-slate-400',
-          ]">
-            {{ new Date(message.timestamp).toLocaleTimeString('id-ID', {
-              hour: '2-digit', minute: '2-digit'
-            }) }}
+        <footer class="shrink-0 px-4 pt-2">
+          <p v-if="chat.error || chat.historyUnavailable || copyFailed" role="alert" class="mb-2 text-sm text-[var(--coffee)]">
+            {{ chat.error || t(chat.historyUnavailable ? 'chat.historyWarning' : 'chat.copyError') }}
           </p>
-        </div>
-      </div>
-
-      <div v-if="chatStore.loading" class="flex justify-start">
-        <div class="rounded-2xl rounded-bl-sm bg-white dark:bg-slate-700 px-4 py-3 shadow-sm">
-          <div class="flex gap-1.5">
-            <span class="h-2 w-2 animate-bounce rounded-full bg-slate-400 dark:bg-slate-300"
-              style="animation-delay: 0ms"></span>
-            <span class="h-2 w-2 animate-bounce rounded-full bg-slate-400 dark:bg-slate-300"
-              style="animation-delay: 150ms"></span>
-            <span class="h-2 w-2 animate-bounce rounded-full bg-slate-400 dark:bg-slate-300"
-              style="animation-delay: 300ms"></span>
-          </div>
-        </div>
-      </div>
-
-      <div ref="messagesEnd"></div>
-    </div>
-
-    <!-- Input -->
-    <div
-      class="border-t border-slate-200 dark:border-slate-700 p-4 bg-white dark:bg-slate-900 rounded-b-2xl sm:rounded-b-2xl">
-      <!-- Usage Limit Warning (Removed - Moved to Header) -->
-
-      <div class="flex items-end gap-2">
-        <div class="relative flex-1">
-          <textarea v-model="inputMessage" rows="1" :placeholder="t('chat.inputPlaceholder')" class="block w-full resize-none rounded-xl border border-slate-300 dark:border-slate-600 bg-white
-            dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-4 py-3 text-sm leading-normal focus:border-brand
-            focus:outline-none placeholder:text-sm placeholder:text-slate-400 dark:placeholder:text-slate-500
-            focus:ring-2 focus:ring-brand/20 max-h-32 overflow-y-auto" :disabled="chatStore.loading"
-            @keydown.enter.prevent="handleKeyPress" @input="(e) => {
-              const target = e.target as HTMLTextAreaElement;
-              target.style.height = 'auto';
-              target.style.height = target.scrollHeight + 'px';
-            }"></textarea>
-        </div>
-
-        <!-- Suggestions Button -->
-        <BaseButton @click="showSuggestionsModal = true"
-          class="shrink-0 h-10 w-10 flex items-center justify-center rounded-full !bg-amber-500 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50 border border-amber-200 dark:border-amber-800">
-          <font-awesome-icon :icon="['fas', 'lightbulb']" />
-        </BaseButton>
-
-        <BaseButton :disabled="!inputMessage.trim() || chatStore.loading" @click="handleSend"
-          class="shrink-0 h-10 w-10 flex items-center justify-center rounded-full">
-          <font-awesome-icon :icon="['fas', 'paper-plane']" />
-        </BaseButton>
-      </div>
-      <p v-if="chatStore.error" class="mt-2 text-xs text-red-600 dark:text-red-400">
-        {{ chatStore.error }}
-      </p>
-      <p v-if="limitError" class="mt-2 text-xs text-red-600 dark:text-red-400">
-        {{ limitError }}
-      </p>
-      <!-- AI Disclaimer -->
-      <!-- <p class="mt-2 text-xs text-slate-500 dark:text-slate-400 text-start">
-        <font-awesome-icon :icon="['fas', 'info-circle']" class="mr-1" />
-        Saran ini bersifat umum dan bukan nasihat keuangan profesional
-      </p> -->
-      <!-- Upgrade total limit (below text field, Basic only) -->
-      <div class="flex items-center gap-1">
-        <!-- <font-awesome-icon :icon="['fas', 'info-circle']" class="mr-0" /> -->
-        <p v-if="!tokenStore.isLicenseActive"
-          class="mt-0 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2 flex-wrap">
-          <span>{{ t('chat.usageLabel', {
-            remaining: tokenStore.getRemainingUsage('chat'), max: tokenStore.MAX_BASIC_USAGE
-          }) }}</span>
-          <button type="button" @click="showLimitInfo = true" class="text-brand font-medium hover:underline">
-            {{ t('chat.usageUpgrade') }}
+          <form class="composer" @submit.prevent="send()">
+            <button type="button" class="chat-icon" :aria-label="t('chat.suggestionsTitle')" :disabled="chat.loading" @click="sheet = 'suggestions'"><Lightbulb :size="20" /></button>
+            <textarea ref="input" v-model="draft" rows="1" enterkeyhint="send" :placeholder="t('chat.inputPlaceholder')"
+              :aria-label="t('chat.inputPlaceholder')" @keydown.enter="enter" @input="resize"></textarea>
+            <button class="chat-icon send" type="submit" :aria-label="t('chat.send')" :disabled="!draft.trim() || chat.loading"><ArrowUp :size="21" /></button>
+          </form>
+          <button v-if="!token.isLicenseActive" class="usage" @click="sheet = 'limit'">
+            {{ t('chat.usageLabel', { remaining: token.getRemainingUsage('chat'), max: token.MAX_BASIC_USAGE }) }}
+            <strong>{{ t('chat.usageUpgrade') }}</strong>
           </button>
-        </p>
-      </div>
+        </footer>
+      </section>
     </div>
-  </div>
+  </Transition>
 
-  <!-- Clear chat history confirmation (Modified text for Reset) -->
-  <ConfirmModal :is-open="showClearChatConfirm" :title="t('chat.clearHistoryTitle')"
-    :message="t('chat.clearHistoryMessage')" :confirm-text="t('chat.clearHistoryConfirm')"
-    :cancel-text="t('common.cancel')" variant="danger" :icon="['fas', 'trash']" @confirm="handleResetConfirm"
-    @close="showClearChatConfirm = false" />
-
-  <!-- Limit Info Modal (same pattern as ReceiptScanner / TextInputModal) -->
-  <BottomSheet :is-open="showLimitInfo" :title="t('chat.basicAccountLimit')" @close="showLimitInfo = false"
-    maxHeight="60">
-    <div class="space-y-4">
-      <div class="flex flex-col items-center justify-center text-center">
-        <div class="mb-4 rounded-full bg-slate-100 p-3 dark:bg-slate-800">
-          <font-awesome-icon :icon="['fas', 'crown']" class="h-6 w-6 text-slate-400" />
-        </div>
-        <h3 class="mb-2 text-lg font-bold text-slate-900 dark:text-slate-100">
-          {{ t('chat.basicAccountLimit') }}
-        </h3>
-        <p class="text-sm text-slate-600 dark:text-slate-400 max-w-xs mx-auto">
-          {{ t('chat.basicAccountLimitDesc', {
-            remaining: tokenStore.getRemainingUsage('chat'),
-            max: tokenStore.MAX_BASIC_USAGE
-          }) }}
-        </p>
-      </div>
-      <div class="pt-2">
-        <BaseButton class="w-full justify-center" size="lg" @click="onActivateLicense">
-          <font-awesome-icon :icon="['fas', 'crown']" class="mr-2" />
-          {{ t('chat.activateLicense') }}
-        </BaseButton>
-      </div>
-    </div>
+  <ConfirmModal :is-open="sheet === 'clear'" :title="t('chat.clearHistoryTitle')" :message="t('chat.clearHistoryMessage')"
+    :confirm-text="t('chat.clearHistoryConfirm')" :cancel-text="t('common.cancel')" variant="danger" :icon="['fas', 'trash']"
+    @confirm="chat.clearHistory(); copied = ''; copyFailed = false" @close="sheet = undefined" />
+  <BottomSheet :is-open="sheet === 'limit'" :title="t('chat.basicAccountLimit')" @close="sheet = undefined">
+    <p class="mb-5 text-sm text-[var(--muted)]">{{ token.getRemainingUsage('chat')
+      ? t('chat.basicAccountLimitDesc', { remaining: token.getRemainingUsage('chat'), max: token.MAX_BASIC_USAGE })
+      : t('chat.limitReachedMessage') }}</p>
+    <BaseButton class="w-full" @click="upgrade">{{ t('chat.activateLicense') }}</BaseButton>
   </BottomSheet>
-
-  <!-- Suggestions Modal -->
-  <BottomSheet :is-open="showSuggestionsModal" :title="t('chat.suggestionsTitle')"
-    @close="showSuggestionsModal = false">
-    <div class="flex flex-col gap-2 py-2">
-      <button v-for="(question, index) in insightQuestions" :key="index" @click="handleSuggestionClick(question)"
-        class="w-full text-left px-4 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-700 dark:text-slate-200 hover:border-brand hover:bg-brand/5 dark:hover:bg-slate-700 transition-all shadow-sm">
-        {{ question }}
+  <BottomSheet :is-open="sheet === 'suggestions'" :title="t('chat.suggestionsTitle')" @close="sheet = undefined">
+    <template #headerBottom>
+      <input type="search" v-model="promptSearch" :placeholder="t('mobile.filterPrompts')" :aria-label="t('mobile.filterPrompts')"
+        class="w-full min-h-12 rounded-full bg-[var(--subtle)] px-4 border-[var(--line)]" />
+    </template>
+    <div class="space-y-2">
+      <p v-if="!suggestions.length" role="status" class="py-4 text-center text-sm">{{ t('mobile.noPrompts') }}</p>
+      <button v-for="prompt in suggestions" :key="prompt" class="question" @click="send(prompt)">
+        <span class="flex-1">{{ prompt }}</span><ArrowUpRight :size="17" />
       </button>
     </div>
   </BottomSheet>
 </template>
+
+<style scoped>
+.chat-veil { position: fixed; inset: 0; z-index: 49; background: #17100b24 }
+.chat-panel {
+  position: absolute; right: var(--page-edge); top: calc(var(--bar) + var(--safe-top) + 10px);
+  width: min(430px, 96vw); height: min(690px, calc(100dvh - var(--bar) - var(--safe-top) - 24px));
+  background: var(--paper); border-radius: 26px; box-shadow: 0 12px 56px #2515052b; outline: none;
+}
+.minfan-symbol, .spark, .chat-icon, .question > span:first-child:not(.flex-1) {
+  display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 50%;
+}
+.minfan-symbol { width: 38px; height: 38px; background: var(--ink); color: var(--paper) }
+.welcome-chat { min-height: 100%; display: flex; flex-direction: column; justify-content: center; padding-block: 20px }
+.spark {
+  align-self: center; margin-bottom: 26px; width: 64px; height: 64px; color: #51301d;
+  background: linear-gradient(145deg, #fff1df, #e4b992); box-shadow: 0 0 0 8px #dab48b21, 0 0 0 16px #ddb48a0c;
+}
+.question {
+  display: flex; width: 100%; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 18px;
+  border: 1px solid var(--line); text-align: left; font-size: 14px; font-weight: 560; color: var(--ink);
+}
+.question:hover, .chat-icon:hover { background-color: var(--subtle) }
+.question > span:first-child:not(.flex-1) { width: 36px; height: 36px; background: var(--subtle); color: var(--coffee) }
+.chat-icon { width: 44px; height: 44px; color: var(--muted) }
+.thread { overflow-anchor: none }
+article { display: flex; flex-direction: column; align-items: flex-start; margin-top: 6px }
+article.user { align-items: flex-end }
+.bubble { font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100% }
+.user .bubble { padding: 11px 16px; border-radius: 20px 20px 5px 20px; max-width: 87%; background: var(--ink); color: var(--paper) }
+.assistant .bubble { background: var(--subtle); border-radius: 20px 20px 20px 5px; padding: 14px 17px }
+.assistant .report { width: min(350px, 100%); white-space: normal; font-size: 14px; font-variant-numeric: tabular-nums }
+.report h4 { font-weight: 720; font-size: 16px; margin-bottom: 8px }
+.report dl > div, .ranking > div { display: flex; justify-content: space-between; gap: 8px; padding-block: 2px }
+.report dd, .ranking span:last-child { text-align: right }
+.report dl + h4 { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px }
+.ranking { margin-bottom: 10px }
+.ranking .bar { height:6px; padding:0; position: relative; display: block; margin-top: 4px; background: var(--line); border-radius: 4px; overflow: hidden }
+@media (prefers-reduced-motion:no-preference) {
+  .bar span { transform-origin:left; animation:fill-bar 360ms var(--ease-out) }
+  @keyframes fill-bar { from {transform:scaleX(0)} }
+}
+.bar span { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--coffee) }
+.composer textarea::placeholder { color: var(--muted); opacity: 1 }
+.message-meta, .thinking, .usage { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px }
+.message-meta { padding: 4px 6px; min-height: 32px }
+.message-meta button { margin-block: -5px }
+.thinking { font-size: 14px; padding: 14px 0 }
+.chat-panel footer { padding-bottom: max(10px, var(--safe-bottom)) }
+.composer {
+  display: flex; align-items: flex-end; gap: 4px; padding: 5px; background: var(--subtle);
+  border: 1px solid var(--line); border-radius: 28px; transition: border-color .16s;
+}
+.composer:focus-within { border-color: var(--coffee) }
+.composer textarea {
+  min-width: 0; flex: 1; border: none; box-shadow: none; outline: none !important; background: transparent;
+  line-height: 22px; font-size: 16px; max-height: 100px; padding: 11px 0; resize: none; color: var(--ink);
+}
+.composer .send { background: var(--ink); color: var(--paper) }
+.chat-icon:disabled { opacity: .48 }
+.usage { align-items: center; justify-content: space-between; min-height: 44px; padding-inline: 12px; width: 100% }
+.usage strong { color: var(--coffee) }
+@media (max-width: 1050px) {
+  .chat-panel {
+    inset: var(--safe-top) var(--safe-side) 0; width: auto; height: auto; border-radius: 0; box-shadow: none;
+  }
+  .chat-veil { background: var(--paper) }
+}
+[data-keyboard] .chat-panel {
+  top: calc(var(--visible-top) + var(--safe-top)); bottom: auto;
+  height: calc(var(--visible-height) - var(--safe-top)); --safe-bottom: 0px;
+}
+@media (max-height: 510px), (max-width: 640px) {
+  [data-keyboard] .usage { display: none }
+  [data-keyboard] .chat-panel header { padding-block: 2px }
+  [data-keyboard] .composer textarea { max-height: 66px }
+}
+@media (max-width: 639px) and (max-height: 668px) {
+  .spark { width: 44px; height: 44px; margin-bottom: 15px }
+  .spark svg { width: 23px }
+  .welcome-chat { padding-block: 6px }
+  .welcome-chat h3 { font-size: 19px }
+  .welcome-chat > div:last-child { margin-top: 14px }
+  .welcome-chat .question { padding: 7px 10px; gap: 8px }
+  .thread { padding-block: 8px }
+}
+@media (min-width: 640px) and (max-height: 510px) {
+  .welcome-chat { display: grid; grid-template-columns: 1fr 1.2fr; align-content: center; column-gap: 20px; padding-block: 0 }
+  .welcome-chat .spark { display: none }
+  .welcome-chat h3 { align-self: end; font-size: 20px }
+  .welcome-chat > div:last-child { grid-column: 2; grid-row: 1 / 3; margin-top: 0 }
+  .welcome-chat .question { padding: 5px 10px; min-height: 44px }
+  .welcome-chat .question > span:first-child { width: 30px; height: 30px }
+  .thread { padding-block: 6px }
+  .chat-panel header { padding-block: 4px }
+  .composer { flex: 1 }
+  .chat-panel footer { display: flex; align-items: center; gap: 10px }
+  .usage { width: auto; gap: 16px }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .minfan-enter-active, .minfan-leave-active { transition: opacity .2s var(--ease-out) }
+  .minfan-enter-active .chat-panel, .minfan-leave-active .chat-panel { transition: transform .28s var(--ease-out) }
+  .minfan-enter-from, .minfan-leave-to { opacity: 0 }
+  .minfan-enter-from .chat-panel, .minfan-leave-to .chat-panel { transform: translateY(16px) }
+  article:last-of-type, .welcome-chat { animation: reveal-card .24s var(--ease-out) }
+}
+</style>

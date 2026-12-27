@@ -53,7 +53,7 @@ export const useRecurringStore = defineStore('recurring', () => {
 
   async function processDueItems(
     onGenerated?: (name: string) => void,
-  ): Promise<{ count: number; names: string[] }> {
+  ) {
     const result = await recurringService.processDueItems(onGenerated)
     items.value = recurringService.getAll()
     await txStore.fetchTransactions()

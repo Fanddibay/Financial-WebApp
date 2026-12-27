@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { forPeriod, cashflow } from '@/utils/ledgerRange'
+import { useProfileStore } from '@/stores/profile'
+import { localDate } from '@/utils/localDate'
 import { computed, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { usePocketLimits } from '@/composables/usePocketLimits'
@@ -57,7 +60,7 @@ const balance = computed(() => {
   return txStore.pocketBalances[pocketId.value] ?? 0
 })
 
-const showBalance = ref(true)
+const showBalance = ref(useProfileStore().profile.showBalance)
 const activeTab = ref<'transactions' | 'overview'>('transactions')
 const showAddModal = ref(false)
 watch(() => paymentModalStore.closeAllModalsTrigger, () => {
@@ -71,6 +74,7 @@ watch(() => paymentModalStore.closeAllModalsTrigger, () => {
 const showMoveModal = ref(false)
 const showDeleteConfirm = ref(false)
 const transactionToDelete = ref<string | null>(null)
+const deletingSplit = computed(() => txStore.transactions.find(tx => tx.id === transactionToDelete.value)?.referenceType === 'split')
 const showActionMenu = ref(false)
 const showEditPocketModal = ref(false)
 const showDeletePocketModal = ref(false)
@@ -89,13 +93,13 @@ const pocketTransactions = computed(() => {
   if (!id) return []
   return txStore.transactions
     .filter((tx) => {
-      if (tx.type === 'income' && tx.goalId) return false
-      if (tx.type === 'transfer' && tx.transferToGoalId && tx.pocketId === id) return false
+      if (tx.goalOnly || tx.type === 'income' && tx.goalId) return false
       return tx.pocketId === id || tx.transferToPocketId === id
     })
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
 })
 
+const month = computed(()=>cashflow(forPeriod(pocketTransactions.value,'last30days')))
 const latestSeven = computed(() => pocketTransactions.value.slice(0, 7))
 
 const pocketNames = computed(() => {
@@ -117,7 +121,8 @@ const pocketTypeLabel = computed(() => {
   return t(`pocket.${key}`)
 })
 
-const headerBg = computed(() => pocket.value?.color ?? DEFAULT_POCKET_COLOR)
+const headerBg = computed(() => pocket.value?.color && pocket.value.color !== DEFAULT_POCKET_COLOR
+  ? pocket.value.color : '#efddcb')
 const isDarkHeader = computed(() => luminance(headerBg.value) < 0.4)
 
 const pocketDisabled = computed(() =>
@@ -192,7 +197,8 @@ function getCategoryIconForDisplay(category: string): string {
 }
 
 function goBack() {
-  router.back()
+  if (window.history.state?.back) router.back()
+  else router.replace('/pockets')
 }
 
 function handleAddTransaction() {
@@ -207,7 +213,7 @@ function handleMoveMoney() {
 function handleExportCSV() {
   const list = pocketTransactions.value
   const name = pocket.value?.name ?? 'pocket'
-  const filename = `transactions-${name.replace(/\s+/g, '-')}-${new Date().toISOString().split('T')[0]}.csv`
+  const filename = `transactions-${name.replace(/\s+/g, '-')}-${localDate()}.csv`
   exportToCSV(list, { includePocket: true, pocketNames: pocketNames.value }, filename)
 }
 
@@ -230,7 +236,12 @@ async function confirmDelete() {
   const transaction = txStore.transactions.find(t => t.id === transactionToDelete.value)
   const description = transaction?.description || 'Transaction'
 
-  await txStore.deleteTransaction(transactionToDelete.value)
+  try {
+    await txStore.deleteTransaction(transactionToDelete.value)
+  } catch {
+    toastStore.error(t('transactions.deleteFailed'))
+    return
+  }
   transactionToDelete.value = null
   showDeleteConfirm.value = false
   toastStore.deleteToast(t('transactions.deleteSuccessDesc', { description }))
@@ -257,7 +268,7 @@ async function handleDeletePocketConfirm() {
   const pocketName = pocket.value.name
   try {
     await txStore.deleteByPocketId(pocketId.value)
-    pocketStore.deletePocket(pocketId.value)
+    pocketStore.fetchPockets()
     showDeletePocketModal.value = false
     toastStore.deleteToast(t('pocket.deleteSuccess', { name: pocketName }))
     await router.replace('/pockets')
@@ -282,7 +293,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[430px] space-y-6  pb-12" :class="pocket ? 'pt-0' : 'pt-4'">
+  <div class="detail-page space-y-6" :class="pocket ? 'pt-0' : 'pt-4'">
     <div v-if="!pocket" class="py-12 text-center text-slate-500 dark:text-slate-400">
       <p>{{ t('pocket.selectPocket') }}</p>
       <button type="button" class="mt-4 rounded-lg bg-brand px-4 py-2 font-medium text-white hover:bg-brand-dark"
@@ -328,13 +339,10 @@ onMounted(() => {
     </div>
 
     <template v-else>
-      <!-- Flex layout: fixed top (no scroll), only tab content scrolls -->
-      <div class="flex h-[calc(100dvh-5.5rem)] min-h-[280px] flex-col overflow-hidden">
-        <!-- Fixed top section (never scrolls) -->
+      <div class="flex flex-col">
         <div class="flex shrink-0 flex-col gap-4 ">
-          <!-- Header: full pocket color, no gap top/left/right. -mx-4 edge-to-edge; safe-area for content -->
-          <div class="-mx-4 rounded-t-2xl pb-6 pt-[max(1rem,env(safe-area-inset-top))] px-8"
-            :style="{ backgroundColor: headerBg }">
+          <div class="wallet-detail engraved rounded-[22px] px-5 pb-6 pt-3 sm:px-7 sm:pb-7 sm:pt-5"
+            :style="{ backgroundColor: headerBg }" :class="{ inverted:isDarkHeader }">
             <!-- Top row: Back | 3-dots -->
             <div class="flex items-center justify-between">
               <button type="button" :class="[
@@ -342,7 +350,7 @@ onMounted(() => {
                 isDarkHeader
                   ? 'text-white/90 hover:bg-white/20 hover:text-white'
                   : 'text-slate-600 hover:bg-black/10 hover:text-slate-900',
-              ]" :aria-label="t('nav.home')" @click="goBack">
+              ]" :aria-label="t('nav.back')" @click="goBack">
                 <font-awesome-icon :icon="['fas', 'chevron-left']" class="h-5 w-5" />
               </button>
               <button type="button" :class="[
@@ -372,7 +380,7 @@ onMounted(() => {
                   'mt-0.5 truncate text-xl font-bold',
                   isDarkHeader ? 'text-white' : 'text-slate-900',
                 ]">
-                  {{ pocket.name }}
+                  {{ pocket.type === 'main' && pocket.name === 'Main Pocket' ? t('pocket.mainPocket') : pocket.name }}
                 </h1>
               </div>
             </div>
@@ -390,13 +398,18 @@ onMounted(() => {
                   : 'text-slate-600 hover:bg-black/10 hover:text-slate-900',
               ]" :aria-label="showBalance ? t('home.hideBalance') : t('home.showBalance')"
                 @click="showBalance = !showBalance">
-                <font-awesome-icon :icon="['fas', showBalance ? 'eye-slash' : 'eye']" class="h-5 w-5" />
+                <font-awesome-icon :icon="['fas', showBalance ? 'eye' : 'eye-slash']" class="h-5 w-5" />
               </button>
+            </div>
+            <div v-if="showBalance" class="wallet-flow">
+              <span class="col-span-2 text-xs font-medium">{{ t('transactions.last30Days') }}</span>
+              <span>↙ {{ t('transaction.incomeLabel') }}<strong>{{ formatIDR(month.totalIncome) }}</strong></span>
+              <span>↗ {{ t('transaction.expenseLabel') }}<strong>{{ formatIDR(month.totalExpenses) }}</strong></span>
             </div>
           </div>
 
           <!-- Action buttons: Add Transaction | Move Money | Export CSV -->
-          <div class="grid grid-cols-3 gap-2 px-4">
+          <div class="wallet-actions grid grid-cols-3 gap-2">
             <button type="button"
               class="flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-slate-200 bg-white py-3 transition hover:border-brand/40 hover:bg-brand/5 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40"
               @click="handleAddTransaction">
@@ -425,22 +438,22 @@ onMounted(() => {
           </p>
 
           <!-- Tabs -->
-          <div class="shrink-0 border-b border-slate-200 dark:border-slate-700">
+          <div class="detail-tabs shrink-0">
             <div class="flex gap-1">
               <button type="button" :class="[
-                'flex-1  px-4 py-3 text-sm font-medium transition',
+                'flex-1 px-2 py-3 text-sm font-semibold transition',
                 activeTab === 'transactions'
                   ? 'bg-slate-100 text-slate-900 dark:bg-slate-700 dark:text-slate-100'
                   : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300',
-              ]" @click="activeTab = 'transactions'">
+              ]" :aria-pressed="activeTab === 'transactions'" @click="activeTab = 'transactions'">
                 {{ t('pocket.tabTransactions') }}
               </button>
               <button type="button" :class="[
-                'flex-1  px-4 py-3 text-sm font-medium transition',
+                'flex-1 px-2 py-3 text-sm font-semibold transition',
                 activeTab === 'overview'
                   ? 'bg-slate-100 text-slate-900 dark:bg-slate-700 dark:text-slate-100'
                   : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300',
-              ]" @click="activeTab = 'overview'">
+              ]" :aria-pressed="activeTab === 'overview'" @click="activeTab = 'overview'">
                 {{ t('pocket.tabOverview') }}
               </button>
             </div>
@@ -448,7 +461,7 @@ onMounted(() => {
         </div>
 
         <!-- Scrollable tab content: extend to bottom nav; pb-24 so last items visible above nav -->
-        <div class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-4 pb-12 px-4"
+        <div class="min-w-0 pt-4"
           style="scroll-behavior: smooth; -webkit-overflow-scrolling: touch;">
           <!-- Tab: Transactions -->
           <div v-show="activeTab === 'transactions'" class="space-y-4">
@@ -456,7 +469,7 @@ onMounted(() => {
               <p>{{ t('transactions.noTransactions') }}</p>
             </div>
             <div v-else class="space-y-3">
-              <TransactionCard v-for="tx in latestSeven" :key="tx.id" :transaction="tx" :context-pocket-id="pocketId"
+              <TransactionCard v-for="tx in latestSeven" :key="tx.id" :transaction="tx" :hide-amount="!showBalance" :context-pocket-id="pocketId"
                 :disable-transfer-navigation="true"
                 @edit="handleEdit" @delete="handleDelete" />
             </div>
@@ -475,7 +488,7 @@ onMounted(() => {
               <p class="mt-1 text-sm">{{ t('home.noTransactionsDesc') }}</p>
             </div>
             <template v-else>
-              <div class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800/50">
+              <div v-if="showBalance" class="card">
                 <ExpenseChart :transactions-by-category="overviewAllCategories"
                   :all-categories-for-color-mapping="overviewAllCategories" :total-expenses="overviewChartBalance"
                   :label="t('home.balance')" :is-negative="overviewChartBalance < 0" :is-expense="false" />
@@ -494,7 +507,7 @@ onMounted(() => {
                       </p>
                     </div>
                     <p class="mt-1 text-sm font-bold text-slate-900 dark:text-slate-100">
-                      {{ formatIDR(item.total) }}
+                      {{ showBalance ? formatIDR(item.total) : '••••••' }}
                     </p>
                   </div>
                 </div>
@@ -524,7 +537,7 @@ onMounted(() => {
       @close="showExportJsonModal = false" @success="handleExportJsonSuccess" @error="handleExportJsonError" />
 
     <ConfirmModal :is-open="showDeleteConfirm" :title="t('home.deleteTransaction')"
-      :message="t('home.deleteTransactionConfirm')" :confirm-text="t('common.delete')" :cancel-text="t('common.cancel')"
+      :message="t(deletingSplit ? 'transactions.deleteLinkedSplit' : 'home.deleteTransactionConfirm')" :confirm-text="t('common.delete')" :cancel-text="t('common.cancel')"
       variant="danger" :icon="['fas', 'trash']" @confirm="confirmDelete" @close="showDeleteConfirm = false" />
   </div>
 </template>

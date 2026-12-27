@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import SegmentControl from '@/components/ui/SegmentControl.vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import CurrencyInput from '@/components/ui/CurrencyInput.vue'
@@ -38,10 +39,15 @@ const toast = useToastStore()
 const tokenStore = useTokenStore()
 const { getActivePockets } = usePocketLimits()
 
+const moving = ref(false)
 const step = ref<1 | 2>(1)
 const targetPocketId = ref('')
 const targetGoalId = ref('')
 const destinationTab = ref<'pocket' | 'goal'>('pocket')
+watch(destinationTab, () => {
+  targetPocketId.value = ''
+  targetGoalId.value = ''
+})
 const amount = ref(0)
 const searchPocketQuery = ref('')
 const searchGoalQuery = ref('')
@@ -94,6 +100,7 @@ function reset() {
 }
 
 function handleClose() {
+  if (moving.value) return
   reset()
   emit('close')
 }
@@ -109,7 +116,8 @@ function next() {
 }
 
 async function confirmMove() {
-  if (amount.value <= 0 || amountExceedsBalance.value) return
+  if (moving.value || amount.value <= 0 || amountExceedsBalance.value) return
+  moving.value = true
 
   try {
     if (destinationTab.value === 'pocket') {
@@ -126,6 +134,8 @@ async function confirmMove() {
     emit('close')
   } catch (e) {
     toast.error(e instanceof Error ? e.message : t('common.error'))
+  } finally {
+    moving.value = false
   }
 }
 
@@ -147,33 +157,16 @@ watch(
       <p class="text-sm text-slate-600 dark:text-slate-400">
         {{ t('pocket.moveMoneyStep1') }}
       </p>
-      <!-- Tabs for Pocket/Goals -->
-      <div class="mt-3 flex gap-2 border-b border-slate-200 dark:border-slate-700">
-        <button type="button" :class="[
-          'flex-1 py-2 text-sm font-medium transition-colors',
-          destinationTab === 'pocket'
-            ? 'border-b-2 border-brand text-brand'
-            : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300',
-        ]" @click="destinationTab = 'pocket'; targetPocketId = ''; targetGoalId = ''">
-          💼 {{ t('goal.tabPocket') }}
-        </button>
-        <button type="button" :class="[
-          'flex-1 py-2 text-sm font-medium transition-colors',
-          destinationTab === 'goal'
-            ? 'border-b-2 border-brand text-brand'
-            : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300',
-        ]" @click="destinationTab = 'goal'; targetPocketId = ''; targetGoalId = ''">
-          🎯 {{ t('goal.tabGoal') }}
-        </button>
-      </div>
+      <SegmentControl v-model="destinationTab" class="mt-3" :label="t('pocket.moveMoneyStep1')"
+        :options="[{value:'pocket',label:t('goal.tabPocket')},{value:'goal',label:t('goal.tabGoal')}]" />
       <!-- Search bar -->
       <div class="relative mt-3">
         <font-awesome-icon :icon="['fas', 'search']"
           class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        <input v-if="destinationTab === 'pocket'" v-model="searchPocketQuery" type="text"
+        <input v-if="destinationTab === 'pocket'" v-model="searchPocketQuery" :aria-label="t('pocket.searchPockets')"  type="text"
           :placeholder="t('pocket.searchPockets')"
           class="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500" />
-        <input v-else v-model="searchGoalQuery" type="text" :placeholder="t('goal.searchGoals')"
+        <input v-else v-model="searchGoalQuery" :aria-label="t('goal.searchGoals')"  type="text" :placeholder="t('goal.searchGoals')"
           class="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500" />
       </div>
     </template>
@@ -241,42 +234,36 @@ watch(
       </div>
 
       <!-- Step 2 -->
-      <div v-else class="space-y-4">
-        <p class="text-sm text-slate-600 dark:text-slate-400">
-          {{ t('pocket.moveMoneyStep2') }}
-        </p>
-        <div class="rounded-lg bg-slate-50 px-4 py-3 dark:bg-slate-800/50">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t('pocket.moveMoneyFrom') }}</p>
-          <p class="font-semibold text-slate-900 dark:text-slate-100">{{ pocketName }}</p>
-          <p class="text-sm text-slate-600 dark:text-slate-400">
-            {{ t('pocket.balance') }}: {{ formatIDR(availableBalance) }}
-          </p>
-        </div>
-        <!-- Target Pocket -->
-        <div v-if="selectedTarget && destinationTab === 'pocket'"
-          class="rounded-lg bg-slate-50 px-4 py-3 dark:bg-slate-800/50">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t('pocket.moveMoneyTo') }}</p>
-          <p class="font-semibold text-slate-900 dark:text-slate-100">{{ selectedTarget.name }}</p>
-        </div>
-        <!-- Target Goal -->
-        <div v-else-if="selectedGoal && destinationTab === 'goal'"
-          class="rounded-lg bg-slate-50 px-4 py-3 dark:bg-slate-800/50">
-          <p class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ t('goal.allocationTo') }}</p>
-          <p class="font-semibold text-slate-900 dark:text-slate-100">{{ selectedGoal.name }}</p>
-          <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            {{ formatIDR(selectedGoal.currentBalance) }} / {{ formatIDR(selectedGoal.targetAmount) }}
-          </p>
-          <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-            <div class="h-full bg-brand transition-all"
-              :style="{ width: `${Math.min(100, (selectedGoal.currentBalance / selectedGoal.targetAmount) * 100)}%` }" />
+      <div v-else class="space-y-4 reveal-section">
+        <div class="engraved space-y-3 rounded-[20px] bg-[var(--subtle)] p-4 [overflow-wrap:anywhere]">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm text-[var(--muted)]">{{ t('mobile.from') }}</span>
+            <strong>{{ pocketName === 'Main Pocket' ? t('pocket.mainPocket') : pocketName }}</strong>
           </div>
-          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {{ t('goal.progress') }}: {{ Math.min(100, Math.round((selectedGoal.currentBalance /
-              selectedGoal.targetAmount)
-            * 100)) }}%
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm text-[var(--muted)]">{{ t('mobile.to') }}</span>
+            <strong>{{ selectedTarget?.name || selectedGoal?.name }}</strong>
+          </div>
+          <div v-if="selectedGoal && destinationTab === 'goal'" class="text-xs tabular-nums">
+            {{ formatIDR(selectedGoal.currentBalance) }} / {{ formatIDR(selectedGoal.targetAmount) }}
+            <div class="mt-2 h-2 overflow-hidden rounded-full bg-[var(--line)]">
+              <div class="h-full bg-[var(--coffee)]"
+                :style="{ width: Math.max(0,Math.min(100,selectedGoal.currentBalance/selectedGoal.targetAmount*100)) + '%' }" />
+            </div>
+          </div>
+          <p class="flex flex-wrap justify-between gap-1 border-t border-[var(--line)] pt-3 text-sm">
+            {{ t('pocket.balance') }} <strong>{{ formatIDR(availableBalance) }}</strong>
           </p>
         </div>
         <CurrencyInput v-model="amount" :label="t('transaction.amount')" />
+        <div class="touch-choice">
+          <button v-for="percent in [25,50,75,100]" :key="percent" type="button"
+            :aria-pressed="amount > 0 && amount === Math.floor(availableBalance * (percent / 100))" :disabled="moving || availableBalance <= 0"
+            @click="amount=Math.floor(availableBalance*(percent/100))">{{ percent }}%</button>
+        </div>
+        <p v-if="amount && !amountExceedsBalance" class="flex flex-wrap justify-between gap-1 text-sm" aria-live="polite">
+          {{ t('entry.after') }} <strong class="tabular-nums">{{ formatIDR(availableBalance - amount) }}</strong>
+        </p>
         <p v-if="amountExceedsBalance && amount > 0" class="text-sm text-amber-600 dark:text-amber-400">
           {{ t('pocket.moveMoneyExceedsBalance') }}
         </p>
@@ -294,7 +281,7 @@ watch(
         <BaseButton v-if="step === 2" variant="secondary" @click="step = 1">
           {{ t('pocket.moveMoneyBack') }}
         </BaseButton>
-        <BaseButton :disabled="(step === 1 && !canProceedStep1) || (step === 2 && !canProceedStep2)" @click="next">
+        <BaseButton :loading="moving" :disabled="(step === 1 && !canProceedStep1) || (step === 2 && !canProceedStep2)" @click="next">
           {{ step === 1 ? t('pocket.moveMoneyNext') : t('pocket.moveMoneyConfirm') }}
         </BaseButton>
       </div>

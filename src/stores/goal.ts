@@ -1,3 +1,4 @@
+import { computeGoalPrincipal, readTransactions } from '@/services/transactionService'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import type { Goal, CreateGoalData } from '@/types/goal'
@@ -17,22 +18,7 @@ export const useGoalStore = defineStore('goal', () => {
   const tokenStore = useTokenStore()
 
   // Transaction-based balance per goal (deposits - withdrawals)
-  const goalBalances = computed(() => {
-    const balances: Record<string, number> = {}
-    for (const tx of txStore.transactions) {
-      if (tx.type === 'income' && tx.goalId) {
-        balances[tx.goalId] = (balances[tx.goalId] ?? 0) + tx.amount
-      }
-      if (tx.type === 'transfer' && tx.transferToGoalId) {
-        balances[tx.transferToGoalId] = (balances[tx.transferToGoalId] ?? 0) + tx.amount
-      }
-      if (tx.type === 'transfer' && tx.goalId && tx.transferToPocketId) {
-        balances[tx.goalId] = (balances[tx.goalId] ?? 0) - tx.amount
-        if (balances[tx.goalId]! < 0) balances[tx.goalId] = 0
-      }
-    }
-    return balances
-  })
+  const goalBalances = computed(() => computeGoalPrincipal(txStore.transactions))
 
   // For investment goals: principal + simulated return. For saving: same as goalBalances.
   const goalDisplayBalances = computed(() => {
@@ -76,11 +62,12 @@ export const useGoalStore = defineStore('goal', () => {
   }
 
   function runInvestmentSimulations() {
-    const list = goals.value.filter((g) => g.type === 'investment' && (g.annualReturnPercentage ?? 0) > 0)
+    const list = goals.value.filter(
+      (g) => g.type === 'investment' && (g.annualReturnPercentage ?? 0) > 0,
+    )
+    const rows = list.length ? readTransactions() : []
     for (const goal of list) {
-      const goalTxs = txStore.transactions.filter(
-        (tx) => tx.goalId === goal.id || tx.transferToGoalId === goal.id,
-      )
+      const goalTxs = rows.filter((tx) => tx.goalId === goal.id || tx.transferToGoalId === goal.id)
       investmentGoalService.runDailySimulation(
         goal,
         goalTxs,
@@ -108,15 +95,18 @@ export const useGoalStore = defineStore('goal', () => {
     return created
   }
 
-  function updateGoal(id: string, data: Partial<Pick<Goal, 'name' | 'icon' | 'targetAmount' | 'durationMonths' | 'color'>>) {
+  function updateGoal(
+    id: string,
+    data: Partial<Pick<Goal, 'name' | 'icon' | 'targetAmount' | 'durationMonths' | 'color'>>,
+  ) {
     const updated = goalService.updateGoal(id, data)
     goals.value = goalService.getAllGoals()
     return updated
   }
 
-  function deleteGoal(id: string) {
-    investmentGoalService.deleteActivityForGoal(id)
-    goalService.deleteGoal(id)
+  async function deleteGoal(id: string) {
+    await goalService.deleteGoal(id)
+    await txStore.fetchTransactions()
     goals.value = goalService.getAllGoals()
   }
 

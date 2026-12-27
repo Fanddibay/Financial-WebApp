@@ -29,10 +29,7 @@ describe('splitService core math', () => {
       { name: 'Nasi Goreng', price: 20_000, participant_name: 'Kamu', qty: 2, unit_price: 10_000 },
       { name: 'Es Teh', price: 10_000, participant_name: 'Andi', qty: 1, unit_price: 10_000 },
     ]
-    const participantNames = [
-      { name: 'Kamu', isMe: true },
-      { name: 'Andi' },
-    ]
+    const participantNames = [{ name: 'Kamu', isMe: true }, { name: 'Andi' }]
 
     const result = computeItemizedParticipantShares(items, participantNames, 10, 10, false, true)
     const me = result.find((p) => p.isMe)
@@ -44,4 +41,19 @@ describe('splitService core math', () => {
     const sum = result.reduce((s, p) => s + p.amount, 0)
     expect(sum).toBe(36_000)
   })
+})
+
+it('apportions odd rupiah without losing money or charging exempt participants', () => {
+  const names = ['a', 'b', 'c', 'd', 'e'].map((name, i) => ({ name, isMe: i === 4, amount: 0 }))
+  const items = names.map((p) => ({ participant_name: p.name, price: 7, name: 'Test' }))
+  for (const equal of [true, false]) {
+    const shares = computeItemizedParticipantShares(items, names, 8, 10, true, equal)
+    expect(shares.reduce((s, p) => s + p.amount, 0)).toBe(42)
+    expect(shares.reduce((s, p) => s + p.tax_share!, 0)).toBe(3)
+    expect(shares.reduce((s, p) => s + p.service_share!, 0)).toBe(4)
+    expect(shares[shares.length - 1]?.service_share).toBe(0)
+  }
+  expect(
+    computeParticipantAmounts(103, names, false, 103, 0, 0).reduce((s, p) => s + p.amount, 0),
+  ).toBe(103)
 })

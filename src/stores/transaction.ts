@@ -1,11 +1,24 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
-import type { Transaction, TransactionFormData, TransactionFilters, TransactionSummary } from '@/types/transaction'
+import { computed, ref, shallowRef } from 'vue'
+import type {
+  Transaction,
+  TransactionFormData,
+  TransactionFilters,
+  TransactionSummary,
+} from '@/types/transaction'
 import { transactionService, computePocketBalances } from '@/services/transactionService'
-import { splitService } from '@/services/splitService'
+import { categoryLabel } from '@/utils/categories'
+import i18n from '@/i18n'
 
 export const useTransactionStore = defineStore('transaction', () => {
-  const transactions = ref<Transaction[]>([])
+  const saved = shallowRef<Transaction[]>([])
+  const transactions = computed(() => {
+    const locale = i18n.global.locale.value
+    return saved.value.map((t) => {
+      const category = categoryLabel(t.categoryId ?? t.category, locale)
+      return category === t.category ? t : { ...t, category }
+    })
+  })
   const loading = ref(false)
   const error = ref<string | null>(null)
 
@@ -19,7 +32,9 @@ export const useTransactionStore = defineStore('transaction', () => {
     return {
       totalIncome: income.reduce((sum, t) => sum + t.amount, 0),
       totalExpenses: expenses.reduce((sum, t) => sum + t.amount, 0),
-      balance: income.reduce((sum, t) => sum + t.amount, 0) - expenses.reduce((sum, t) => sum + t.amount, 0),
+      balance:
+        income.reduce((sum, t) => sum + t.amount, 0) -
+        expenses.reduce((sum, t) => sum + t.amount, 0),
       incomeCount: income.length,
       expenseCount: expenses.length,
     }
@@ -38,7 +53,7 @@ export const useTransactionStore = defineStore('transaction', () => {
     loading.value = true
     error.value = null
     try {
-      transactions.value = await transactionService.getAll()
+      saved.value = await transactionService.getAll()
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'Gagal mengambil data transaksi'
       console.error('Error fetching transactions:', err)
@@ -47,161 +62,36 @@ export const useTransactionStore = defineStore('transaction', () => {
     }
   }
 
-  async function createTransaction(data: TransactionFormData) {
-    // Prevent expense from making pocket balance negative
-    if (data.type === 'expense' && data.pocketId) {
-      const balance = pocketBalances.value[data.pocketId] ?? 0
-      if (data.amount > balance) {
-        const err = new Error('INSUFFICIENT_POCKET_BALANCE') as Error & {
-          currentBalance: number
-          amount: number
-        }
-        err.currentBalance = balance
-        err.amount = data.amount
-        throw err
-      }
-    }
-
+  async function mutate<T>(write: () => Promise<T>) {
     loading.value = true
     error.value = null
     try {
-      const transaction = await transactionService.create(data)
-      transactions.value.push(transaction)
-      try {
-        window.dispatchEvent(new CustomEvent('check-transaction-notification'))
-      } catch {
-        // ignore
-      }
-      return transaction
+      const result = await write()
+      saved.value = await transactionService.getAll()
+      window.dispatchEvent(new CustomEvent('check-transaction-notification'))
+      return result
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal membuat transaksi'
-      console.error('Error creating transaction:', err)
+      error.value = err instanceof Error ? err.message : 'Gagal menyimpan transaksi'
       throw err
     } finally {
       loading.value = false
     }
   }
 
-  async function createTransfer(fromPocketId: string, toPocketId: string, amount: number) {
-    loading.value = true
-    error.value = null
-    try {
-      const tx = await transactionService.createTransfer(fromPocketId, toPocketId, amount)
-      transactions.value.push(tx)
-      try {
-        window.dispatchEvent(new CustomEvent('check-transaction-notification'))
-      } catch {
-        // ignore
-      }
-      return tx
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal memindahkan uang'
-      console.error('Error creating transfer:', err)
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
-
-  async function createTransferToGoal(fromPocketId: string, toGoalId: string, amount: number) {
-    loading.value = true
-    error.value = null
-    try {
-      const tx = await transactionService.createTransferToGoal(fromPocketId, toGoalId, amount)
-      transactions.value.push(tx)
-      try {
-        window.dispatchEvent(new CustomEvent('check-transaction-notification'))
-      } catch {
-        // ignore
-      }
-      return tx
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal mengalokasikan uang ke goal'
-      console.error('Error creating transfer to goal:', err)
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
-
-  async function createWithdrawalFromGoal(fromGoalId: string, toPocketId: string, amount: number) {
-    loading.value = true
-    error.value = null
-    try {
-      const tx = await transactionService.createWithdrawalFromGoal(fromGoalId, toPocketId, amount)
-      transactions.value.push(tx)
-      try {
-        window.dispatchEvent(new CustomEvent('check-transaction-notification'))
-      } catch {
-        // ignore
-      }
-      return tx
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal menarik uang dari goal'
-      console.error('Error creating withdrawal from goal:', err)
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
-
-  // Update transaction
-  async function updateTransaction(id: string, data: Partial<TransactionFormData>) {
-    loading.value = true
-    error.value = null
-    try {
-      const updated = await transactionService.update(id, data)
-      const index = transactions.value.findIndex((t) => t.id === id)
-      if (index !== -1) {
-        transactions.value[index] = updated
-      }
-      return updated
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal mengupdate transaksi'
-      console.error('Error updating transaction:', err)
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
-
-  // Delete transaction. If it's a split-linked expense, also delete the split.
-  async function deleteTransaction(id: string) {
-    loading.value = true
-    error.value = null
-    try {
-      const tx = transactions.value.find((t) => t.id === id)
-      if (tx?.referenceType === 'split' && tx.referenceId) {
-        await splitService.delete(tx.referenceId)
-      } else {
-        await transactionService.delete(id)
-      }
-      transactions.value = transactions.value.filter((t) => t.id !== id)
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal menghapus transaksi'
-      console.error('Error deleting transaction:', err)
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
-
-  // Delete all transactions for a pocket (used when deleting a pocket).
-  // Service converts transfers out to income in target pocket so balances are preserved.
-  async function deleteByPocketId(pocketId: string) {
-    loading.value = true
-    error.value = null
-    try {
-      await transactionService.deleteByPocketId(pocketId)
-      transactions.value = await transactionService.getAll()
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal menghapus transaksi kantong'
-      console.error('Error deleting transactions by pocket:', err)
-      throw err
-    } finally {
-      loading.value = false
-    }
-  }
+  const createTransaction = (data: TransactionFormData) =>
+    mutate(() => transactionService.create(data))
+  const createBatch = (items: TransactionFormData[], options?: { checkDuplicates: boolean }) =>
+    mutate(() => transactionService.createBatch(items, options))
+  const createTransfer = (from: string, to: string, amount: number) =>
+    mutate(() => transactionService.createTransfer(from, to, amount))
+  const createTransferToGoal = (from: string, to: string, amount: number) =>
+    mutate(() => transactionService.createTransferToGoal(from, to, amount))
+  const createWithdrawalFromGoal = (from: string, to: string, amount: number) =>
+    mutate(() => transactionService.createWithdrawalFromGoal(from, to, amount))
+  const updateTransaction = (id: string, data: Partial<TransactionFormData>, expectedUpdatedAt?: string) =>
+    mutate(() => transactionService.update(id, data, expectedUpdatedAt))
+  const deleteTransaction = (id: string) => mutate(() => transactionService.delete(id))
+  const deleteByPocketId = (id: string) => mutate(() => transactionService.deleteByPocketId(id))
 
   // Get transactions by filters
   async function fetchFilteredTransactions(filters: TransactionFilters) {
@@ -232,6 +122,7 @@ export const useTransactionStore = defineStore('transaction', () => {
     pocketBalances,
     fetchTransactions,
     createTransaction,
+    createBatch,
     createTransfer,
     createTransferToGoal,
     createWithdrawalFromGoal,
@@ -242,4 +133,3 @@ export const useTransactionStore = defineStore('transaction', () => {
     getTransactionById,
   }
 })
-

@@ -1,24 +1,83 @@
-import type { Split, SplitParticipant, SplitItem } from '@/types/split'
-import { transactionService } from '@/services/transactionService'
+import { readList, withLedgerLock, commitStorage, newId, keys } from './storage'
+import { localDate } from '@/utils/localDate'
+import type { Split, SplitParticipant, SplitItem, SplitMode } from '@/types/split'
+import { changeLedger, newEntry } from '@/services/transactionService'
 
-const STORAGE_KEY = 'financial_tracker_splits'
+const STORAGE_KEY = keys.splits
 
 function generateId(): string {
-  return `split-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+  return 'split-' + newId()
 }
 
 function getSplits(): Split[] {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    const parsed = stored ? JSON.parse(stored) : []
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
+  return readList<Split>(STORAGE_KEY)
 }
 
-function saveSplits(splits: Split[]): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(splits))
+function saveSplit(split: Split, previous?: Split) {
+  const names = split.participants.map((p) => p.name.trim().toLowerCase())
+  if (
+    names.length < 2 ||
+    names.some((n) => !n) ||
+    new Set(names).size !== names.length ||
+    split.participants.filter((p) => p.isMe).length !== 1
+  )
+    throw new Error('Periksa nama peserta patungan.')
+  if (
+    !Number.isSafeInteger(split.total_bill) ||
+    split.total_bill <= 0 ||
+    !Number.isSafeInteger(split.discount ?? 0) ||
+    (split.discount ?? 0) < 0 ||
+    !Number.isSafeInteger(getSplitTotal(split)) ||
+    getSplitTotal(split) <= 0 ||
+    split.participants.some((p) => !Number.isSafeInteger(p.amount) || p.amount < 0) ||
+    ![split.tax_percent, split.service_percent].every(
+      (n) => Number.isFinite(n) && n >= 0 && n <= 100,
+    ) ||
+    split.items?.some(
+      (i) =>
+        !split.participants.some((p) => p.name === i.participant_name) ||
+        !i.name.trim() ||
+        (i.qty != null && (!Number.isSafeInteger(i.qty) || i.qty < 1)) ||
+        (i.unit_price != null &&
+          (!Number.isSafeInteger(i.unit_price) || (i.qty ?? 1) * i.unit_price !== i.price)) ||
+        !Number.isSafeInteger(i.price) ||
+        i.price <= 0,
+    ) ||
+    split.participants.reduce((sum, p) => sum + p.amount, 0) !==
+      computeFinalTotal(split.total_bill, split.tax_percent, split.service_percent) -
+        (split.discount ?? 0)
+  ) {
+    throw new Error('Periksa nominal dan pembagian patungan.')
+  }
+  return changeLedger((rows, related) => {
+    const list = getSplits()
+    const index = list.findIndex((s) => s.id === split.id)
+    const old = list[index]
+    if (previous && (!old || old.updated_at !== previous.updated_at)) throw new Error('STALE_SPLIT')
+    if (old?.participants.some((p) => p.paid_at)) throw new Error('SPLIT_PAID')
+    if (old) split.updated_at = nextRevision(old)
+    const txIndex = rows.findIndex((t) => t.id === old?.expense_id)
+    const tx = rows[txIndex]
+    if (old?.expense_id && (!tx || tx.referenceId !== split.id || tx.referenceType !== 'split'))
+      throw new Error('Transaksi patungan tidak ditemukan.')
+    const entry = newEntry({
+      type: 'expense',
+      amount: split.my_portion,
+      pocketId: split.pocket_id,
+      referenceType: 'split',
+      referenceId: split.id,
+      description: split.place_name ? 'Patungan: ' + split.place_name : 'Patungan',
+      category: tx?.category ?? 'Makanan',
+      date: tx?.date ?? localDate(),
+    })
+    if (tx) rows[txIndex] = { ...entry, id: tx.id, createdAt: tx.createdAt }
+    else rows.push(entry)
+    split.expense_id = tx?.id ?? entry.id
+    if (old) list[index] = split
+    else list.push(split)
+    related[STORAGE_KEY] = JSON.stringify(list)
+    return split
+  })
 }
 
 /**
@@ -32,7 +91,56 @@ export function computeFinalTotal(
 ): number {
   const tax = (totalBill * taxPercent) / 100
   const service = (totalBill * servicePercent) / 100
-  return totalBill + tax + service
+  return totalBill + Math.round(tax) + Math.round(service)
+}
+
+function nextRevision(split: Split) {
+  const epoch = Date.parse(split.updated_at)
+  return new Date(
+    Number.isFinite(epoch) ? Math.max(Date.now(), epoch + 1) : Date.now(),
+  ).toISOString()
+}
+
+export function getSplitTotal(split: Split) {
+  return (
+    split.final_total ??
+    computeFinalTotal(
+      split.subtotal ?? split.total_bill,
+      split.tax_percent,
+      split.service_percent,
+    ) - (split.discount ?? 0)
+  )
+}
+
+export function settlement(split: Split) {
+  const others = split.participants.filter((p) => !p.isMe && p.amount > 0)
+  const unpaid = others.filter((p) => !p.paid_at)
+  const due = split.tracking ? unpaid.reduce((total, p) => total + p.amount, 0) : 0
+  return {
+    due,
+    total: others.length,
+    paid: others.length - unpaid.length,
+    status: !split.tracking ? 'untracked' : due ? 'open' : 'settled',
+  }
+}
+
+// Rounding cumulative shares keeps the final sum exact without negative remainders.
+function allocate(total: number, weights: number[]) {
+  const sum = weights.reduce((a, b) => a + b, 0)
+  let cumulative = 0
+  let allocated = 0
+  return weights.map((weight) => {
+    cumulative += weight
+    const product = total * cumulative
+    const next = !sum
+      ? 0
+      : !Number.isSafeInteger(product) && [total, cumulative, sum].every(Number.isSafeInteger)
+        ? Number((BigInt(total) * BigInt(cumulative) + BigInt(Math.floor(sum / 2))) / BigInt(sum))
+        : Math.round(product / sum)
+    const amount = next - allocated
+    allocated = next
+    return amount
+  })
 }
 
 /**
@@ -44,35 +152,22 @@ export function computeParticipantAmounts(
   participants: SplitParticipant[],
   excludeServiceForMe: boolean,
   totalBill: number,
-  taxPercent: number,
+  _taxPercent: number,
   servicePercent: number,
 ): SplitParticipant[] {
-  const n = participants.length
-  if (n === 0) return []
-
-  const tax = (totalBill * taxPercent) / 100
-  const service = (totalBill * servicePercent) / 100
-  const billPlusTax = totalBill + tax
-
-  if (excludeServiceForMe) {
-    const meIdx = participants.findIndex((p) => p.isMe)
-    if (meIdx === -1) {
-      return participants.map((p) => ({ ...p, amount: Math.round(finalTotal / n) }))
-    }
-    // Others pay: (billPlusTax + service) / n
-    // Me pays: (billPlusTax / n) + (service / (n-1)) * 0... Actually spec says "exclude service from me"
-    // So: Total for others = billPlusTax + service. Me pays only billPlusTax share.
-    // Split bill+tax evenly, service only among others
-    const billPlusTaxPerPerson = billPlusTax / n
-    const servicePerOther = service / (n - 1)
-    return participants.map((p) => {
-      const amount = p.isMe ? billPlusTaxPerPerson : billPlusTaxPerPerson + servicePerOther
-      return { ...p, amount: Math.round(amount) }
-    })
-  }
-
-  const perPerson = finalTotal / n
-  return participants.map((p) => ({ ...p, amount: Math.round(perPerson) }))
+  const service =
+    excludeServiceForMe && participants.length > 1
+      ? Math.round((totalBill * servicePercent) / 100)
+      : 0
+  const base = allocate(
+    Math.round(finalTotal) - service,
+    participants.map(() => 1),
+  )
+  const extra = allocate(
+    service,
+    participants.map((p) => (p.isMe ? 0 : 1)),
+  )
+  return participants.map((p, i) => ({ ...p, amount: base[i]! + extra[i]! }))
 }
 
 export function getMyPortion(participants: SplitParticipant[]): number {
@@ -80,12 +175,28 @@ export function getMyPortion(participants: SplitParticipant[]): number {
   return me?.amount ?? 0
 }
 
+export function attributedItems(items: SplitItem[], people: { name: string }[]): SplitItem[] {
+  return items.flatMap((item) => {
+    if (!item.shared) return [item]
+    const prices = allocate(
+      item.price,
+      people.map(() => 1),
+    )
+    return people.map((p, i) => ({
+      ...item,
+      participant_name: p.name,
+      qty: 1,
+      unit_price: prices[i]!,
+      price: prices[i]!,
+    }))
+  })
+}
+
 /**
  * Itemized split: per-person subtotal from items, then tax & service.
  * - If splitTaxAndServiceEqually: tax and service are split equally among participants.
  * - Else: proportional to each person's subtotal share.
  * If exclude_service_for_me: user's service = 0, redistribute to others.
- * Rounding remainder goes to last participant.
  */
 export function computeItemizedParticipantShares(
   items: SplitItem[],
@@ -94,87 +205,62 @@ export function computeItemizedParticipantShares(
   servicePercent: number,
   excludeServiceForMe: boolean,
   splitTaxAndServiceEqually = false,
+  discount = 0,
 ): SplitParticipant[] {
   const subtotal = items.reduce((s, i) => s + i.price, 0)
   if (subtotal <= 0 || participantNames.length === 0) {
-    return participantNames.map((p) => ({ ...p, amount: 0, subtotal: 0, tax_share: 0, service_share: 0, total_share: 0 }))
+    return participantNames.map((p) => ({
+      ...p,
+      amount: 0,
+      subtotal: 0,
+      tax_share: 0,
+      service_share: 0,
+      total_share: 0,
+    }))
   }
 
   const tax = Math.round((subtotal * taxPercent) / 100)
   const service = Math.round((subtotal * servicePercent) / 100)
-  const finalTotal = subtotal + tax + service
-  const n = participantNames.length
-
-  // Per-person subtotal from items
-  const subtotalByPerson: Record<string, number> = {}
-  for (const p of participantNames) {
-    subtotalByPerson[p.name] = 0
-  }
-  for (const item of items) {
-    if (participantNames.some((p) => p.name === item.participant_name)) {
-      subtotalByPerson[item.participant_name] = (subtotalByPerson[item.participant_name] ?? 0) + item.price
+  const byName = new Map<string, number>()
+  for (const item of attributedItems(items, participantNames))
+    byName.set(item.participant_name, (byName.get(item.participant_name) ?? 0) + item.price)
+  const shares = participantNames.map((p) => byName.get(p.name) ?? 0)
+  const weights = splitTaxAndServiceEqually ? shares.map(() => 1) : shares
+  const taxes = allocate(tax, weights)
+  const eligible = participantNames.map((p) => (excludeServiceForMe && p.isMe ? 0 : 1))
+  const serviceWeights = weights.map((w, i) => w * eligible[i]!)
+  const fees = allocate(service, serviceWeights.some(Boolean) ? serviceWeights : eligible)
+  const gross = shares.map((value, i) => value + taxes[i]! + fees[i]!)
+  const discounts = allocate(discount, gross)
+  return participantNames.map((p, i) => {
+    const amount = gross[i]! - discounts[i]!
+    return {
+      ...p,
+      amount,
+      subtotal: shares[i]!,
+      discount_share: discounts[i]!,
+      tax_share: taxes[i]!,
+      service_share: fees[i]!,
+      total_share: amount,
     }
-  }
-
-  const othersSubtotal = participantNames
-    .filter((p) => !excludeServiceForMe || !p.isMe)
-    .reduce((s, p) => s + (subtotalByPerson[p.name] ?? 0), 0)
-  const serviceRecipients = excludeServiceForMe ? participantNames.filter((p) => !p.isMe) : participantNames
-  const serviceN = serviceRecipients.length
-
-  const result: SplitParticipant[] = []
-  let allocated = 0
-
-  for (let i = 0; i < participantNames.length; i++) {
-    const p = participantNames[i]!
-    const pSubtotal = subtotalByPerson[p.name] ?? 0
-    const ratio = subtotal > 0 ? pSubtotal / subtotal : 0
-
-    let taxShare: number
-    let serviceShare: number
-    if (splitTaxAndServiceEqually) {
-      taxShare = i === n - 1 ? tax - Math.round((tax / n) * (n - 1)) : Math.round(tax / n)
-      if (excludeServiceForMe && p.isMe) {
-        serviceShare = 0
-      } else {
-        const idxInRecipients = serviceRecipients.findIndex((r) => r.name === p.name)
-        serviceShare =
-          idxInRecipients === serviceRecipients.length - 1
-            ? service - Math.round((service / serviceN) * (serviceN - 1))
-            : Math.round(service / serviceN)
-      }
-    } else {
-      taxShare = Math.round(tax * ratio)
-      if (excludeServiceForMe && p.isMe) {
-        serviceShare = 0
-      } else if (excludeServiceForMe && othersSubtotal > 0) {
-        serviceShare = Math.round(service * (pSubtotal / othersSubtotal))
-      } else {
-        serviceShare = Math.round(service * ratio)
-      }
-    }
-
-    let totalShare: number
-    if (i === participantNames.length - 1) {
-      totalShare = finalTotal - allocated
-    } else {
-      totalShare = pSubtotal + taxShare + serviceShare
-      allocated += totalShare
-    }
-
-    result.push({
-      name: p.name,
-      isMe: p.isMe,
-      amount: totalShare,
-      subtotal: pSubtotal,
-      tax_share: taxShare,
-      service_share: serviceShare,
-      total_share: totalShare,
-    })
-  }
-
-  return result
+  })
 }
+
+type Person = Pick<SplitParticipant, 'name' | 'isMe'>
+export type BillDraft = Pick<
+  Split,
+  | 'place_name'
+  | 'pocket_id'
+  | 'total_bill'
+  | 'tax_percent'
+  | 'service_percent'
+  | 'exclude_service_for_me'
+  | 'split_tax_service_equally'
+  | 'items'
+  | 'discount'
+  | 'participants'
+> & { mode: SplitMode }
+type BillUpdates = Partial<BillDraft> & { participantNames?: Person[] }
 
 export const splitService = {
   getAll(): Split[] {
@@ -185,74 +271,106 @@ export const splitService = {
     return getSplits().find((s) => s.id === id) ?? null
   },
 
-  /**
-   * Create itemized split (line items).
-   */
+  // A manual receipt acknowledgement never creates an income or edits the expense.
+  async setPayment(snapshot: Split, name?: string, paid = false) {
+    return withLedgerLock(() => {
+      const list = getSplits()
+      const current = list.find((row) => row.id === snapshot.id)
+      if (!current || current.updated_at !== snapshot.updated_at) throw new Error('STALE_SPLIT')
+      if (name !== undefined) {
+        const person = current.participants.find((p) => p.name === name && !p.isMe && p.amount > 0)
+        if (!current.tracking || !person) throw new Error('INVALID_PARTICIPANT')
+        if (paid) person.paid_at = new Date().toISOString()
+        else delete person.paid_at
+      }
+      current.tracking = true
+      current.updated_at = nextRevision(current)
+      commitStorage({ [STORAGE_KEY]: JSON.stringify(list) })
+      return current
+    })
+  },
+
+  async save(draft: BillDraft, previous?: Split): Promise<Split> {
+    const {
+      place_name,
+      pocket_id,
+      tax_percent: tax,
+      service_percent: service,
+      exclude_service_for_me: exempt,
+      mode,
+    } = draft
+    const now = new Date().toISOString()
+    const items = mode === 'items' ? draft.items : undefined
+    const subtotal =
+      mode === 'items' ? (items?.reduce((sum, item) => sum + item.price, 0) ?? 0) : draft.total_bill
+    const discount = mode === 'items' ? (draft.discount ?? 0) : 0
+    const total = computeFinalTotal(subtotal, tax, service) - discount
+    const participants = draft.participants.map(({ name, isMe, amount }) => ({
+      name: name.trim(),
+      isMe,
+      amount,
+    }))
+    const shares =
+      mode === 'items'
+        ? computeItemizedParticipantShares(
+            items ?? [],
+            participants,
+            tax,
+            service,
+            exempt,
+            draft.split_tax_service_equally,
+            discount,
+          )
+        : mode === 'equal'
+          ? computeParticipantAmounts(total, participants, exempt, subtotal, tax, service)
+          : participants
+    const row: Split = {
+      id: previous?.id ?? generateId(),
+      created_at: previous?.created_at ?? now,
+      updated_at: now,
+      tracking: previous ? previous.tracking : true,
+      place_name: place_name.trim(),
+      pocket_id,
+      mode,
+      total_bill: subtotal,
+      final_total: total,
+      tax_percent: tax,
+      service_percent: service,
+      exclude_service_for_me: exempt,
+      ...(mode === 'items'
+        ? { items, discount, subtotal, split_tax_service_equally: draft.split_tax_service_equally }
+        : {}),
+      participants: shares,
+      my_portion: getMyPortion(shares),
+      expense_id: previous?.expense_id ?? null,
+    }
+    return saveSplit(row, previous)
+  },
+
   async createItemized(
     placeName: string,
     items: SplitItem[],
-    participantNames: { name: string; isMe?: boolean }[],
+    participantNames: Person[],
     taxPercent: number,
     servicePercent: number,
     excludeServiceForMe: boolean,
     pocketId: string,
     splitTaxAndServiceEqually = false,
-  ): Promise<Split> {
-    if (participantNames.length < 2) throw new Error('Minimum 2 participants required')
-    if (items.length === 0) throw new Error('At least 1 item required')
-    const subtotal = items.reduce((s, i) => s + i.price, 0)
-    if (subtotal <= 0) throw new Error('Subtotal must be greater than 0')
-
-    const computedParticipants = computeItemizedParticipantShares(
-      items,
-      participantNames,
-      taxPercent,
-      servicePercent,
-      excludeServiceForMe,
-      splitTaxAndServiceEqually,
-    )
-    const myPortion = getMyPortion(computedParticipants)
-    const finalTotal = subtotal + Math.round((subtotal * taxPercent) / 100) + Math.round((subtotal * servicePercent) / 100)
-
-    const now = new Date().toISOString()
-    const today = now.split('T')[0]
-    const splitId = generateId()
-
-    const description = placeName ? `Patungan: ${placeName}` : 'Patungan'
-    const transaction = await transactionService.create({
-      type: 'expense',
-      amount: myPortion,
-      description,
-      category: 'food',
-      date: today,
-      pocketId,
-      referenceType: 'split',
-      referenceId: splitId,
-    })
-
-    const split: Split = {
-      id: splitId,
+    discount = 0,
+  ) {
+    return this.save({
+      mode: 'items',
       place_name: placeName,
-      total_bill: subtotal,
-      subtotal,
+      pocket_id: pocketId,
+      total_bill: 0,
+      items,
+      participants: participantNames.map((p) => ({ ...p, amount: 0 })),
       tax_percent: taxPercent,
       service_percent: servicePercent,
       exclude_service_for_me: excludeServiceForMe,
       split_tax_service_equally: splitTaxAndServiceEqually,
-      participants: computedParticipants,
-      items,
-      my_portion: myPortion,
-      final_total: finalTotal,
-      expense_id: transaction.id,
-      pocket_id: pocketId,
-      created_at: now,
-      updated_at: now,
-    }
-
-    const splits = getSplits()
-    splits.push(split)
-    saveSplits(splits)
-    return split
+      discount,
+    })
   },
 
   async create(
@@ -263,219 +381,49 @@ export const splitService = {
     excludeServiceForMe: boolean,
     participants: SplitParticipant[],
     pocketId: string,
-  ): Promise<Split> {
-    if (participants.length < 2) throw new Error('Minimum 2 participants required')
-    if (totalBill <= 0) throw new Error('Total bill must be greater than 0')
-
-    const finalTotal = computeFinalTotal(totalBill, taxPercent, servicePercent)
-    const computedParticipants = computeParticipantAmounts(
-      finalTotal,
+  ) {
+    return this.save({
+      mode: 'equal',
+      place_name: placeName,
+      total_bill: totalBill,
+      tax_percent: taxPercent,
+      service_percent: servicePercent,
+      exclude_service_for_me: excludeServiceForMe,
       participants,
-      excludeServiceForMe,
-      totalBill,
-      taxPercent,
-      servicePercent,
-    )
-    const myPortion = getMyPortion(computedParticipants)
-
-    const now = new Date().toISOString()
-    const today = now.split('T')[0]
-    const splitId = generateId()
-
-    const description = placeName
-      ? `Patungan: ${placeName}`
-      : 'Patungan'
-    const transaction = await transactionService.create({
-      type: 'expense',
-      amount: myPortion,
-      description,
-      category: 'food',
-      date: today,
-      pocketId,
-      referenceType: 'split',
-      referenceId: splitId,
+      pocket_id: pocketId,
     })
-
-    const split: Split = {
-      id: splitId,
-      place_name: placeName,
-      total_bill: totalBill,
-      tax_percent: taxPercent,
-      service_percent: servicePercent,
-      exclude_service_for_me: excludeServiceForMe,
-      participants: computedParticipants,
-      my_portion: myPortion,
-      expense_id: transaction.id,
-      pocket_id: pocketId,
-      created_at: now,
-      updated_at: now,
-    }
-
-    const splits = getSplits()
-    splits.push(split)
-    saveSplits(splits)
-    return split
   },
 
-  async updateItemized(
-    id: string,
-    updates: {
-      place_name?: string
-      items?: SplitItem[]
-      participantNames?: { name: string; isMe?: boolean }[]
-      tax_percent?: number
-      service_percent?: number
-      exclude_service_for_me?: boolean
-      split_tax_service_equally?: boolean
-      pocket_id?: string
-    },
-  ): Promise<Split> {
-    const splits = getSplits()
-    const idx = splits.findIndex((s) => s.id === id)
-    if (idx === -1) throw new Error('Split not found')
-
-    const existing = splits[idx]!
-    const placeName = updates.place_name ?? existing.place_name
-    const items = updates.items ?? existing.items ?? []
-    const participantNames = updates.participantNames ?? existing.participants.map((p) => ({ name: p.name, isMe: p.isMe }))
-    const taxPercent = updates.tax_percent ?? existing.tax_percent
-    const servicePercent = updates.service_percent ?? existing.service_percent
-    const excludeServiceForMe = updates.exclude_service_for_me ?? existing.exclude_service_for_me
-    const splitTaxAndServiceEqually = updates.split_tax_service_equally ?? existing.split_tax_service_equally ?? false
-    const pocketId = updates.pocket_id ?? existing.pocket_id
-
-    if (participantNames.length < 2) throw new Error('Minimum 2 participants required')
-    if (items.length === 0) throw new Error('At least 1 item required')
-    const subtotal = items.reduce((s, i) => s + i.price, 0)
-    if (subtotal <= 0) throw new Error('Subtotal must be greater than 0')
-
-    const computedParticipants = computeItemizedParticipantShares(
-      items,
-      participantNames,
-      taxPercent,
-      servicePercent,
-      excludeServiceForMe,
-      splitTaxAndServiceEqually,
-    )
-    const myPortion = getMyPortion(computedParticipants)
-    const finalTotal = subtotal + Math.round((subtotal * taxPercent) / 100) + Math.round((subtotal * servicePercent) / 100)
-
-    const updated: Split = {
-      ...existing,
-      place_name: placeName,
-      total_bill: subtotal,
-      subtotal,
-      tax_percent: taxPercent,
-      service_percent: servicePercent,
-      exclude_service_for_me: excludeServiceForMe,
-      split_tax_service_equally: splitTaxAndServiceEqually,
-      participants: computedParticipants,
-      items,
-      my_portion: myPortion,
-      final_total: finalTotal,
-      pocket_id: pocketId,
-      updated_at: new Date().toISOString(),
-    }
-    splits[idx] = updated
-    saveSplits(splits)
-
-    if (existing.expense_id) {
-      await transactionService.update(existing.expense_id, {
-        amount: myPortion,
-        description: placeName ? `Patungan: ${placeName}` : 'Patungan',
-      })
-    }
-
-    return updated
+  async updateItemized(id: string, updates: BillUpdates) {
+    return this.update(id, { ...updates, mode: 'items' })
   },
 
-  async update(
-    id: string,
-    updates: {
-      place_name?: string
-      total_bill?: number
-      tax_percent?: number
-      service_percent?: number
-      exclude_service_for_me?: boolean
-      split_tax_service_equally?: boolean
-      participants?: SplitParticipant[]
-      items?: SplitItem[]
-      participantNames?: { name: string; isMe?: boolean }[]
-      pocket_id?: string
-    },
-  ): Promise<Split> {
-    const splits = getSplits()
-    const idx = splits.findIndex((s) => s.id === id)
-    if (idx === -1) throw new Error('Split not found')
-
-    const existing = splits[idx]!
-    if (existing.items && existing.items.length > 0) {
-      return this.updateItemized(id, {
-        place_name: updates.place_name,
-        items: updates.items ?? existing.items,
-        participantNames: updates.participantNames ?? existing.participants.map((p) => ({ name: p.name, isMe: p.isMe })),
-        tax_percent: updates.tax_percent,
-        service_percent: updates.service_percent,
-        exclude_service_for_me: updates.exclude_service_for_me,
-        split_tax_service_equally: updates.split_tax_service_equally,
-        pocket_id: updates.pocket_id,
-      })
-    }
-
-    const placeName = updates.place_name ?? existing.place_name
-    const totalBill = updates.total_bill ?? existing.total_bill
-    const taxPercent = updates.tax_percent ?? existing.tax_percent
-    const servicePercent = updates.service_percent ?? existing.service_percent
-    const excludeServiceForMe = updates.exclude_service_for_me ?? existing.exclude_service_for_me
-    const participants = updates.participants ?? existing.participants
-
-    if (participants.length < 2) throw new Error('Minimum 2 participants required')
-    if (totalBill <= 0) throw new Error('Total bill must be greater than 0')
-
-    const finalTotal = computeFinalTotal(totalBill, taxPercent, servicePercent)
-    const computedParticipants = computeParticipantAmounts(
-      finalTotal,
-      participants,
-      excludeServiceForMe,
-      totalBill,
-      taxPercent,
-      servicePercent,
+  async update(id: string, updates: BillUpdates) {
+    const old = this.getById(id)
+    if (!old) throw new Error('Split not found')
+    const participants =
+      updates.participantNames?.map((p) => ({ ...p, amount: 0 })) ??
+      updates.participants ??
+      old.participants
+    return this.save(
+      {
+        ...old,
+        ...updates,
+        participants,
+        mode: updates.mode ?? old.mode ?? (old.items?.length ? 'items' : 'equal'),
+      },
+      old,
     )
-    const myPortion = getMyPortion(computedParticipants)
-
-    const updated: Split = {
-      ...existing,
-      place_name: placeName,
-      total_bill: totalBill,
-      tax_percent: taxPercent,
-      service_percent: servicePercent,
-      exclude_service_for_me: excludeServiceForMe,
-      participants: computedParticipants,
-      my_portion: myPortion,
-      updated_at: new Date().toISOString(),
-    }
-    splits[idx] = updated
-    saveSplits(splits)
-
-    if (existing.expense_id) {
-      await transactionService.update(existing.expense_id, {
-        amount: myPortion,
-        description: placeName ? `Patungan: ${placeName}` : 'Patungan',
-      })
-    }
-
-    return updated
   },
 
   async delete(id: string): Promise<void> {
-    const split = this.getById(id)
-    if (!split) return
-
-    if (split.expense_id) {
-      await transactionService.delete(split.expense_id)
-    }
-
-    const splits = getSplits().filter((s) => s.id !== id)
-    saveSplits(splits)
+    await changeLedger((rows, related) => {
+      const splits = getSplits()
+      const split = splits.find((s) => s.id === id)
+      if (!split) return
+      const idx = rows.findIndex((t) => t.id === split.expense_id && t.referenceId === id)
+      if (idx >= 0) rows.splice(idx, 1)
+      related[STORAGE_KEY] = JSON.stringify(splits.filter((s) => s.id !== id))
+    })
   },
 }

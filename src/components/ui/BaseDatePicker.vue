@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, useId } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 
+import { useDialogFocus } from '@/composables/useDialogFocus'
+import { useI18n } from 'vue-i18n'
+const { locale, t } = useI18n()
+const dateLocale = computed(() => locale.value === 'id' ? 'id-ID' : 'en-US')
+const uid = useId()
+
 interface Props {
+  id?: string
   modelValue: string // ISO date string (YYYY-MM-DD)
   label?: string
   error?: string
@@ -60,7 +67,7 @@ const yearPickerStart = ref(0)
 const displayValue = computed(() => {
   if (!props.modelValue) return ''
   const date = parseDateString(props.modelValue)
-  return date.toLocaleDateString('en-US', {
+  return date.toLocaleDateString(dateLocale.value, {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -72,7 +79,7 @@ const year = computed(() => currentMonth.value.getFullYear())
 const month = computed(() => currentMonth.value.getMonth())
 
 const monthName = computed(() => {
-  return currentMonth.value.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+  return currentMonth.value.toLocaleDateString(dateLocale.value, { month: 'long', year: 'numeric' })
 })
 
 const daysInMonth = computed(() => {
@@ -99,11 +106,10 @@ const calendarDays = computed(() => {
   return days
 })
 
-const weekDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const monthNames = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December'
-]
+const weekDays = computed(() => Array.from({ length: 7 }, (_, i) =>
+  new Date(2024, 8, i + 1).toLocaleDateString(dateLocale.value, { weekday: 'short' })))
+const monthNames = computed(() => Array.from({ length: 12 }, (_, i) =>
+  new Date(2024, i, 1).toLocaleDateString(dateLocale.value, { month: 'long' })))
 
 // Year picker calculations
 const currentYear = computed(() => year.value)
@@ -262,27 +268,22 @@ function handleOutsideClick(e: MouseEvent) {
   }
 }
 
-// Close on escape key
-function handleKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && isOpen.value) {
-    isOpen.value = false
-  }
-}
+const dialog = useDialogFocus(() => isOpen.value, () => { isOpen.value = false })
 </script>
 
 <template>
   <div class="datepicker-container relative space-y-1.5">
-    <label v-if="label" class="block text-sm font-medium text-slate-700 dark:text-slate-300">
+    <label v-if="label" :for="id || uid" class="block text-sm font-medium text-slate-700 dark:text-slate-300">
       {{ label }}
     </label>
 
     <!-- Input Field -->
     <div class="relative">
-      <input :value="displayValue" readonly @click="toggleCalendar" @keydown.enter="toggleCalendar" :class="[
-        'w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 pr-10 text-slate-900 transition focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100',
+      <input :id="id || uid" :aria-invalid="!!error" :aria-describedby="error ? uid + '-error' : undefined" :value="displayValue" readonly @click="toggleCalendar" @keydown.enter="toggleCalendar" :class="[
+        'w-full cursor-pointer min-h-12 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 pr-10 text-slate-900 transition focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100',
         error ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : '',
-      ]" placeholder="Select date" />
-      <button type="button" @click="toggleCalendar"
+      ]" :placeholder="t('transaction.date')" aria-haspopup="dialog" />
+      <button type="button" :aria-label="label || t('transaction.date')" :aria-expanded="isOpen" @click="toggleCalendar"
         class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300">
         <font-awesome-icon :icon="['fas', 'calendar']" />
       </button>
@@ -293,21 +294,21 @@ function handleKeydown(e: KeyboardEvent) {
       <Transition enter-active-class="transition-opacity duration-200" enter-from-class="opacity-0"
         enter-to-class="opacity-100" leave-active-class="transition-opacity duration-200" leave-from-class="opacity-100"
         leave-to-class="opacity-0">
-        <div v-if="isOpen" class="fixed inset-0 z-50" @click="handleOutsideClick" @keydown="handleKeydown">
-          <div
-            class="absolute left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-800"
-            style="width: min(90vw, 320px); max-height: 90vh;" @click.stop>
+        <div v-if="isOpen" class="dialog-overlay fixed inset-0 z-[250]" @click="handleOutsideClick">
+          <div ref="dialog" role="dialog" aria-modal="true" tabindex="-1" :aria-label="label || t('transaction.date')"
+            class="calendar absolute left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-800"
+            style="width: min(96vw, 360px); max-height: 90dvh; overflow-y: auto;" @click.stop>
             <!-- Calendar Header -->
             <div class="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
-              <button v-if="viewMode === 'calendar'" type="button" @click="previousMonth"
+              <button v-if="viewMode === 'calendar'" type="button" :aria-label="t('common.previous')" @click="previousMonth"
                 class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20">
                 <font-awesome-icon :icon="['fas', 'chevron-left']" class="h-4 w-4" />
               </button>
-              <button v-else-if="viewMode === 'month'" type="button" @click="viewMode = 'calendar'"
+              <button v-else-if="viewMode === 'month'" type="button" :aria-label="t('nav.back')" @click="viewMode = 'calendar'"
                 class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20">
                 <font-awesome-icon :icon="['fas', 'chevron-left']" class="h-4 w-4" />
               </button>
-              <button v-else type="button" @click="previousYearRange"
+              <button v-else type="button" :aria-label="t('common.previous')" @click="previousYearRange"
                 class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20">
                 <font-awesome-icon :icon="['fas', 'chevron-left']" class="h-4 w-4" />
               </button>
@@ -321,7 +322,7 @@ function handleKeydown(e: KeyboardEvent) {
                   </button>
                   <button type="button" @click="goToToday"
                     class="rounded-lg px-2 py-1 text-xs text-brand hover:bg-brand/10 dark:hover:bg-brand/20">
-                    Today
+                    {{ t('transactions.today') }}
                   </button>
                 </div>
 
@@ -341,15 +342,15 @@ function handleKeydown(e: KeyboardEvent) {
                 </div>
               </div>
 
-              <button v-if="viewMode === 'calendar'" type="button" @click="nextMonth"
+              <button v-if="viewMode === 'calendar'" type="button" :aria-label="t('common.next')" @click="nextMonth"
                 class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20">
                 <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-4 w-4" />
               </button>
-              <button v-else-if="viewMode === 'month'" type="button" @click="viewMode = 'calendar'"
+              <button v-else-if="viewMode === 'month'" type="button" :aria-label="t('nav.back')" @click="viewMode = 'calendar'"
                 class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20 opacity-0 pointer-events-none">
                 <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-4 w-4" />
               </button>
-              <button v-else type="button" @click="nextYearRange"
+              <button v-else type="button" :aria-label="t('common.next')" @click="nextYearRange"
                 class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20">
                 <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-4 w-4" />
               </button>
@@ -374,7 +375,7 @@ function handleKeydown(e: KeyboardEvent) {
                       ? isSelected(date)
                         ? 'bg-brand text-white'
                         : isToday(date)
-                          ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-700 dark:text-slate-100'
+                          ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-900 dark:text-slate-100'
                           : isDisabled(date)
                             ? 'cursor-not-allowed text-slate-300 dark:text-slate-600'
                             : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -393,7 +394,7 @@ function handleKeydown(e: KeyboardEvent) {
                   isSelectedMonth(monthIndex)
                     ? 'bg-brand text-white'
                     : isCurrentMonth(monthIndex)
-                      ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-700 dark:text-slate-100'
+                      ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-900 dark:text-slate-100'
                       : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700',
                 ]">
                 {{ monthName }}
@@ -407,7 +408,7 @@ function handleKeydown(e: KeyboardEvent) {
                 isSelectedYear(yr)
                   ? 'bg-brand text-white'
                   : isCurrentYear(yr)
-                    ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-700 dark:text-slate-100'
+                    ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-900 dark:text-slate-100'
                     : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700',
               ]">
                 {{ yr }}
@@ -418,6 +419,6 @@ function handleKeydown(e: KeyboardEvent) {
       </Transition>
     </Teleport>
 
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" :id="uid + '-error'" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
   </div>
 </template>

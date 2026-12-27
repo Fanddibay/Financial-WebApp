@@ -4,69 +4,57 @@
  */
 
 import { encryptData, decryptData } from './encryption'
+import {
+  computeGoalPrincipal,
+  computePocketBalances,
+  checkBalance,
+} from '@/services/transactionService'
+import { getActivityEntries } from '@/services/investmentGoalService'
+import { DEFAULT_POCKET_COLOR } from './pocketColors'
 import { MAIN_POCKET_ID } from '@/services/pocketService'
-import { DEFAULT_POCKET_COLOR } from '@/utils/pocketColors'
+import { commitStorage, keys, readList, withLedgerLock } from '@/services/storage'
+import { isBookDate, localDate } from '@/utils/localDate'
+import type { Transaction } from '@/types/transaction'
+import type { Pocket } from '@/types/pocket'
+import type { Goal, InvestmentActivityEntry } from '@/types/goal'
+import type { Split } from '@/types/split'
+import type { RecurringTransaction } from '@/types/recurring'
 
-const APP_VERSION = '1.0.0'
-const STORAGE_KEYS = {
-  TRANSACTIONS: 'financial_tracker_transactions',
-  PROFILE: 'financial_tracker_profile',
-  THEME: 'financial_tracker_theme',
-  POCKETS: 'financial_tracker_pockets',
-  GOALS: 'financial_tracker_goals',
-} as const
-
+const BACKUP_VERSION = '2.0.0'
+type Activity = Record<string, InvestmentActivityEntry[]>
 export interface ExportData {
   version: string
   exportedAt: string
-  transactions: unknown[]
-  pockets: unknown[]
-  goals?: unknown[]
-  profile: unknown
+  exportType?: 'pocket' | 'goal'
+  transactions: Transaction[]
+  pockets: Pocket[]
+  goals: Goal[]
+  splits: Split[]
+  recurring: RecurringTransaction[]
+  activity: Activity
+  profile: Record<string, unknown> | null
   theme: string | null
+  language: string | null
 }
 
-/**
- * Collects all app data from localStorage.
- * Avatar is stored separately and must NOT be included in export.
- */
 export function collectAppData(): ExportData {
-  const transactions = JSON.parse(
-    localStorage.getItem(STORAGE_KEYS.TRANSACTIONS) || '[]',
-  )
-  const pockets = JSON.parse(
-    localStorage.getItem(STORAGE_KEYS.POCKETS) || '[]',
-  )
-  const goals = JSON.parse(
-    localStorage.getItem(STORAGE_KEYS.GOALS) || '[]',
-  )
-  const rawProfile = JSON.parse(
-    localStorage.getItem(STORAGE_KEYS.PROFILE) || 'null',
-  )
-  const theme = localStorage.getItem(STORAGE_KEYS.THEME)
-  const profile =
-    rawProfile && typeof rawProfile === 'object'
-      ? (() => {
-          const { avatar, ...rest } = rawProfile as Record<string, unknown>
-          void avatar
-          return rest
-        })()
-      : rawProfile
-
+  const profile = JSON.parse(localStorage.getItem(keys.profile) ?? 'null')
+  if (profile) delete profile.avatar
   return {
-    version: APP_VERSION,
+    version: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
-    transactions,
-    pockets: Array.isArray(pockets) ? pockets : [],
-    goals: Array.isArray(goals) ? goals : [],
+    transactions: readList(keys.transactions),
+    pockets: readList(keys.pockets),
+    goals: readList(keys.goals),
+    splits: readList(keys.splits),
+    recurring: readList(keys.recurring),
+    activity: JSON.parse(localStorage.getItem(keys.activity) ?? '{}'),
     profile,
-    theme,
+    theme: localStorage.getItem(keys.theme),
+    language: localStorage.getItem(keys.language),
   }
 }
 
-/**
- * Exports app data as encrypted JSON file
- */
 export async function exportData(passphrase: string): Promise<void> {
   if (!passphrase || passphrase.length < 4) {
     throw new Error('Passphrase harus minimal 4 karakter')
@@ -74,7 +62,7 @@ export async function exportData(passphrase: string): Promise<void> {
 
   // Collect all data
   const data = collectAppData()
-  const jsonString = JSON.stringify(data, null, 2)
+  const jsonString = JSON.stringify(data)
 
   // Encrypt data
   const encrypted = await encryptData(jsonString, passphrase)
@@ -82,7 +70,7 @@ export async function exportData(passphrase: string): Promise<void> {
   // Create encrypted export object
   const exportPayload = {
     encrypted: true,
-    version: APP_VERSION,
+    version: BACKUP_VERSION,
     data: encrypted,
   }
 
@@ -93,7 +81,7 @@ export async function exportData(passphrase: string): Promise<void> {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = `financial-tracker-backup-${new Date().toISOString().split('T')[0]}.json`
+  link.download = `financial-tracker-backup-${localDate()}.json`
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
@@ -113,6 +101,7 @@ export interface GoalExportPayload {
   version: string
   exportedAt: string
   exportType: 'goal'
+  activity: Activity
   exportedBy?: string
   goals: unknown[]
   transactions: unknown[]
@@ -123,7 +112,7 @@ export interface GoalExportPayload {
  * Uses same encryption as global export. Safe for sharing.
  */
 export async function exportPocketData(
-  pocket: { name: string; [k: string]: unknown },
+  pocket: { name: string },
   transactions: unknown[],
   passphrase: string,
   exportedBy?: string,
@@ -133,16 +122,16 @@ export async function exportPocketData(
   }
 
   const data: PocketExportPayload = {
-    version: APP_VERSION,
+    version: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
     exportType: 'pocket',
     ...(exportedBy && { exportedBy }),
     pockets: [pocket],
     transactions,
   }
-  const jsonString = JSON.stringify(data, null, 2)
+  const jsonString = JSON.stringify(data)
   const encrypted = await encryptData(jsonString, passphrase)
-  const wrapper = { encrypted: true, version: APP_VERSION, data: encrypted }
+  const wrapper = { encrypted: true, version: BACKUP_VERSION, data: encrypted }
 
   const safeName = pocket.name.replace(/\s+/g, '-').replace(/[^\w-]/g, '')
   const filename = `fanplanner-pocket-${safeName || 'pocket'}.json`
@@ -162,7 +151,7 @@ export async function exportPocketData(
  * Exports a single goal and its related transactions as encrypted JSON.
  */
 export async function exportGoalData(
-  goal: { name: string; [k: string]: unknown },
+  goal: Goal,
   transactions: unknown[],
   passphrase: string,
   exportedBy?: string,
@@ -172,16 +161,17 @@ export async function exportGoalData(
   }
 
   const data: GoalExportPayload = {
-    version: APP_VERSION,
+    version: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
     exportType: 'goal',
     ...(exportedBy && { exportedBy }),
     goals: [goal],
+    activity: { [goal.id]: getActivityEntries(goal.id) },
     transactions,
   }
-  const jsonString = JSON.stringify(data, null, 2)
+  const jsonString = JSON.stringify(data)
   const encrypted = await encryptData(jsonString, passphrase)
-  const wrapper = { encrypted: true, version: APP_VERSION, data: encrypted }
+  const wrapper = { encrypted: true, version: BACKUP_VERSION, data: encrypted }
 
   const safeName = goal.name.replace(/\s+/g, '-').replace(/[^\w-]/g, '')
   const filename = `fanplanner-goal-${safeName || 'goal'}.json`
@@ -197,408 +187,386 @@ export async function exportGoalData(
   URL.revokeObjectURL(url)
 }
 
-/**
- * Validates legacy (global) import data structure.
- * Pockets array is optional for backward compatibility with old backups.
- */
-function validateImportData(data: unknown): data is ExportData {
-  if (!data || typeof data !== 'object') {
-    return false
+function requireValid(condition: unknown): asserts condition {
+  if (!condition) throw new Error('Format atau relasi data cadangan tidak valid.')
+}
+
+function validId(id: unknown) {
+  return typeof id === 'string' && id.length > 0 && !(id in Object.prototype)
+}
+
+function validateRows(rows: { id: string }[]) {
+  requireValid(Array.isArray(rows))
+  const seen = new Set<string>()
+  for (const row of rows) {
+    requireValid(validId(row?.id) && !seen.has(row.id))
+    seen.add(row.id)
   }
+}
 
-  const d = data as Record<string, unknown>
+async function decode(file: File, passphrase: string): Promise<ExportData> {
+  requireValid(
+    passphrase.length >= 4 && (file.type.includes('json') || file.name.endsWith('.json')),
+  )
+  const wrapper = JSON.parse(await file.text())
+  requireValid(wrapper?.encrypted === true && typeof wrapper.data === 'string')
+  const raw = JSON.parse(await decryptData(wrapper.data, passphrase))
+  requireValid(
+    raw && typeof raw.exportedAt === 'string' && ['1.0.0', BACKUP_VERSION].includes(raw.version),
+  )
+  requireValid(!raw.exportType || ['pocket', 'goal'].includes(raw.exportType))
+  const data: ExportData = {
+    pockets: [],
+    goals: [],
+    splits: [],
+    recurring: [],
+    activity: {},
+    ...raw,
+  }
+  for (const rows of [data.transactions, data.pockets, data.goals, data.splits, data.recurring])
+    validateRows(rows)
+  if (data.exportType === 'pocket')
+    requireValid(
+      data.pockets.length === 1 &&
+        !data.goals.length &&
+        !data.splits.length &&
+        !data.recurring.length,
+    )
+  if (data.exportType === 'goal')
+    requireValid(
+      data.goals.length === 1 &&
+        !data.pockets.length &&
+        !data.splits.length &&
+        !data.recurring.length,
+    )
+  for (const p of data.pockets)
+    requireValid(
+      typeof p.name === 'string' &&
+        (p.type === 'main') === (p.id === MAIN_POCKET_ID) &&
+        ['main', 'spending', 'saving', 'investment'].includes(p.type),
+    )
+  for (const g of data.goals)
+    requireValid(
+      typeof g.name === 'string' &&
+        Number.isFinite(g.targetAmount) &&
+        g.targetAmount > 0 &&
+        (g.lastReturnCalculationDate == null || isBookDate(g.lastReturnCalculationDate)) &&
+        (g.type !== 'investment' || Number.isFinite(Date.parse(g.createdAt))) &&
+        (g.annualReturnPercentage == null || Number.isFinite(g.annualReturnPercentage)),
+    )
+  for (const row of data.transactions) {
+    requireValid(
+      ['income', 'expense', 'transfer'].includes(row.type) &&
+        Number.isSafeInteger(row.amount) &&
+        row.amount >= 0,
+    )
+    requireValid(
+      typeof row.description === 'string' &&
+        typeof row.category === 'string' &&
+        typeof row.date === 'string' &&
+        isBookDate(row.date.slice(0, 10)),
+    )
+    for (const id of [row.goalId, row.transferToGoalId, row.transferToPocketId, row.referenceId]) {
+      if (id != null) requireValid(validId(id))
+    }
+    if (row.goalId)
+      requireValid(row.type === 'income' || (row.type === 'transfer' && row.transferToPocketId))
+    if (row.goalOnly != null)
+      requireValid(
+        row.goalOnly === true && row.type === 'transfer' && (row.goalId || row.transferToGoalId),
+      )
+    if (row.categoryId != null) requireValid(typeof row.categoryId === 'string')
+    row.pocketId ??= MAIN_POCKET_ID
+    row.createdAt ??= data.exportedAt
+    row.updatedAt ??= row.createdAt
+    requireValid(
+      validId(row.pocketId) &&
+        typeof row.createdAt === 'string' &&
+        typeof row.updatedAt === 'string',
+    )
+    if (row.type === 'transfer') requireValid(!!row.transferToPocketId !== !!row.transferToGoalId)
+    else requireValid(!row.transferToPocketId && !row.transferToGoalId)
+  }
+  for (const r of data.recurring) {
+    requireValid(
+      typeof r.name === 'string' &&
+        isBookDate(r.start_date) &&
+        (!r.last_generated_at || isBookDate(r.last_generated_at)) &&
+        ['income', 'expense'].includes(r.type) &&
+        ['daily', 'weekly', 'monthly', 'custom'].includes(r.frequency) &&
+        Number.isSafeInteger(r.amount) &&
+        r.amount > 0 &&
+        typeof r.is_active === 'boolean',
+    )
+    if (r.frequency === 'custom')
+      requireValid(
+        Number.isSafeInteger(r.custom_interval_days) && Number(r.custom_interval_days) > 0,
+      )
+  }
+  for (const s of data.splits) {
+    requireValid(
+      typeof s.place_name === 'string' &&
+        typeof s.created_at === 'string' &&
+        Array.isArray(s.participants) &&
+        (s.mode == null || ['items', 'equal', 'custom'].includes(s.mode)) &&
+        (s.tracking == null || typeof s.tracking === 'boolean') &&
+        (s.discount == null || (Number.isSafeInteger(s.discount) && s.discount >= 0)) &&
+        s.participants.every(
+          (p) =>
+            typeof p?.name === 'string' &&
+            Number.isFinite(p.amount) &&
+            (p.paid_at == null ||
+              (!p.isMe &&
+                p.amount > 0 &&
+                typeof p.paid_at === 'string' &&
+                Number.isFinite(Date.parse(p.paid_at)))),
+        ) &&
+        (!s.items ||
+          (Array.isArray(s.items) &&
+            s.items.every(
+              (i) =>
+                typeof i?.name === 'string' &&
+                Number.isFinite(i.price) &&
+                (i.shared == null || typeof i.shared === 'boolean'),
+            ))),
+    )
+  }
+  requireValid(data.activity && typeof data.activity === 'object' && !Array.isArray(data.activity))
+  for (const [goalId, entries] of Object.entries(data.activity)) {
+    requireValid(validId(goalId))
+    validateRows(entries)
+    for (const entry of entries)
+      requireValid(
+        entry.goalId === goalId && isBookDate(entry.date) && Number.isFinite(entry.amount),
+      )
+  }
+  return data
+}
 
+function planImport(data: ExportData) {
+  const current = collectAppData()
+  const restore =
+    !data.exportType &&
+    !current.transactions.length &&
+    !current.splits.length &&
+    !current.recurring.length &&
+    !current.goals.length &&
+    current.pockets.every((p) => p.id === MAIN_POCKET_ID)
+  let duplicates = 0
+  let missing = 0
+  function merge<T extends { id: string }>(existing: T[], incoming: T[]) {
+    const ids = new Set(existing.map((row) => row.id))
+    const added = incoming.filter((row) => !ids.has(row.id))
+    duplicates += incoming.length - added.length
+    return { all: [...existing, ...added], count: added.length, added }
+  }
+  const pockets = merge(
+    current.pockets,
+    data.pockets.filter(
+      (p) => p.id !== MAIN_POCKET_ID || !current.pockets.some((c) => c.id === p.id),
+    ),
+  )
+  // A fresh install already has a generated Main Pocket. Recover the user's
+  // original name, icon and creation time, never replacing a customized pocket.
+  const savedMain = data.pockets.find((p) => p.id === MAIN_POCKET_ID)
+  const main = current.pockets[0]
   if (
-    typeof d.version !== 'string' ||
-    typeof d.exportedAt !== 'string' ||
-    !Array.isArray(d.transactions)
+    restore &&
+    savedMain &&
+    main &&
+    main.name === 'Main Pocket' &&
+    main.icon === '💰' &&
+    (!main.color || main.color === DEFAULT_POCKET_COLOR)
   ) {
-    return false
+    pockets.all[0] = savedMain
   }
+  const goals = merge(current.goals, data.goals)
+  const pocketIds = new Set([MAIN_POCKET_ID, ...pockets.all.map((p) => p.id)])
+  const goalIds = new Set(goals.all.map((g) => g.id))
+  const existingDates = new Set(
+    current.transactions
+      .filter((t) => t.referenceType === 'recurring')
+      .map((t) => t.referenceId + '|' + t.date.slice(0, 10)),
+  )
+  const incoming = data.transactions.filter(
+    (t) =>
+      t.referenceType !== 'recurring' ||
+      !existingDates.has(t.referenceId + '|' + t.date.slice(0, 10)),
+  )
+  duplicates += data.transactions.length - incoming.length
+  const transactions = merge(current.transactions, incoming)
+  const splits = merge(current.splits, data.splits)
+  const recurring = merge(current.recurring, data.recurring)
+  const splitIds = new Set(splits.all.map((s) => s.id))
+  const scheduleIds = new Set(recurring.all.map((r) => r.id))
+  const txById = new Map(transactions.all.map((t) => [t.id, t]))
 
-  if (d.pockets !== undefined && d.pockets !== null && !Array.isArray(d.pockets)) {
-    return false
-  }
-
-  if (d.goals !== undefined && d.goals !== null && !Array.isArray(d.goals)) {
-    return false
-  }
-
-  if (d.profile !== null && d.profile !== undefined && typeof d.profile !== 'object') {
-    return false
-  }
-
-  for (const transaction of d.transactions as unknown[]) {
-    const t = transaction as Record<string, unknown>
+  for (const row of transactions.added) {
     if (
-      !t ||
-      typeof t !== 'object' ||
-      typeof t.id !== 'string' ||
-      typeof t.type !== 'string' ||
-      typeof t.amount !== 'number'
+      (row.referenceType === 'split' && !splitIds.has(row.referenceId ?? '')) ||
+      (row.referenceType === 'recurring' && !scheduleIds.has(row.referenceId ?? ''))
     ) {
-      return false
+      // Older backups contain the expense only. Keep it as an independent record.
+      missing++
+      delete row.referenceType
+      delete row.referenceId
     }
-  }
-
-  return true
-}
-
-function validatePocketImportData(data: unknown): data is PocketExportPayload {
-  if (!data || typeof data !== 'object') return false
-  const d = data as Record<string, unknown>
-  if (
-    d.exportType !== 'pocket' ||
-    !Array.isArray(d.pockets) ||
-    !Array.isArray(d.transactions)
-  ) {
-    return false
-  }
-  for (const p of d.pockets as unknown[]) {
-    const x = p as Record<string, unknown>
-    if (!x || typeof x.name !== 'string' || typeof x.id !== 'string') return false
-  }
-  for (const t of d.transactions as unknown[]) {
-    const x = t as Record<string, unknown>
-    if (!x || typeof x.id !== 'string' || typeof x.type !== 'string' || typeof x.amount !== 'number') return false
-  }
-  return true
-}
-
-function newId(prefix: string): string {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
-}
-
-/**
- * Validate and fix date to ensure it's not in the future
- */
-function validateAndFixDate(dateString: string): string {
-  if (!dateString) {
-    return new Date().toISOString().split('T')[0]
-  }
-  const date = new Date(dateString)
-  const today = new Date()
-  today.setHours(23, 59, 59, 999) // End of today
-  if (date > today) {
-    // Return today's date if future date is detected
-    return new Date().toISOString().split('T')[0]
-  }
-  return dateString
-}
-
-export interface ImportResult {
-  transactionCount: number
-  pocketCount?: number
-  goalCount?: number
-  profileName: string
-}
-
-/**
- * Imports from encrypted file. Append-only: existing data is never overwritten.
- * Supports legacy (global) and pocket-export formats.
- */
-export async function importData(
-  file: File,
-  passphrase: string,
-): Promise<ImportResult> {
-  if (!passphrase || passphrase.length < 4) {
-    throw new Error('Passphrase harus minimal 4 karakter')
-  }
-
-  if (!file.type.includes('json') && !file.name.endsWith('.json')) {
-    throw new Error('Tipe file tidak valid. Silakan pilih file JSON.')
-  }
-
-  let fileContent: string
-  try {
-    fileContent = await file.text()
-  } catch (error) {
-    throw new Error(
-      `Gagal membaca file: ${error instanceof Error ? error.message : 'Error tidak diketahui'}`,
-    )
-  }
-
-  let parsedData: unknown
-  try {
-    parsedData = JSON.parse(fileContent)
-  } catch (error) {
-    throw new Error(
-      `File JSON tidak valid: ${error instanceof Error ? error.message : 'File mungkin rusak'}`,
-    )
-  }
-
-  if (
-    !parsedData ||
-    typeof parsedData !== 'object' ||
-    !('encrypted' in parsedData) ||
-    !('data' in parsedData)
-  ) {
-    throw new Error(
-      'Format file backup tidak valid. File ini sepertinya bukan backup terenkripsi.',
-    )
-  }
-
-  const encryptedData = parsedData as { encrypted: boolean; data: string }
-  if (!encryptedData.encrypted || typeof encryptedData.data !== 'string') {
-    throw new Error('Format file backup tidak valid.')
-  }
-
-  let decryptedString: string
-  try {
-    decryptedString = await decryptData(encryptedData.data, passphrase)
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : 'Dekripsi gagal'
-    if (msg === 'DECRYPT_FAILED') throw error
-    if (msg.includes('Incorrect passphrase') || msg.includes('decrypt')) {
-      throw new Error('Passphrase salah atau data rusak. Pastikan passphrase yang Anda masukkan benar.')
-    }
-    throw new Error(msg)
-  }
-
-  let payload: unknown
-  try {
-    payload = JSON.parse(decryptedString)
-  } catch (error) {
-    throw new Error(
-      `Data backup rusak: ${error instanceof Error ? error.message : 'JSON tidak valid setelah dekripsi'}`,
-    )
-  }
-
-  const d = payload as Record<string, unknown>
-  if (d.version && d.version !== APP_VERSION) {
-    console.warn(`Version mismatch: backup ${d.version}, app ${APP_VERSION}`)
-  }
-
-  // Pocket format: append pockets + transactions
-  if (validatePocketImportData(payload)) {
-    const existingPockets: unknown[] = JSON.parse(
-      localStorage.getItem(STORAGE_KEYS.POCKETS) || '[]',
-    )
-    const existingTx: unknown[] = JSON.parse(
-      localStorage.getItem(STORAGE_KEYS.TRANSACTIONS) || '[]',
-    )
-
-    const exportedBy = typeof d.exportedBy === 'string' ? d.exportedBy.trim() : undefined
-    const pocketIdMap = new Map<string, string>()
-    const newPockets: unknown[] = []
-    const allNames = (existingPockets as Array<{ name?: string }>).map((x) => x.name)
-
-    function ensureUniqueName(base: string): string {
-      let name = base
-      let n = 1
-      const used = new Set([...allNames, ...newPockets.map((x) => (x as Record<string, unknown>).name)])
-      while (used.has(name)) {
-        name = `${base} (${n})`
-        n++
+    if (data.exportType === 'goal') {
+      requireValid((row.goalId ?? row.transferToGoalId) === data.goals[0]!.id)
+      row.pocketId = MAIN_POCKET_ID
+      if (row.type === 'transfer') {
+        // Preserve principal and withdrawals without affecting cash on another device.
+        row.goalOnly = true
+        if (row.transferToPocketId) row.transferToPocketId = MAIN_POCKET_ID
       }
-      return name
+      continue
     }
-
-    for (const p of (payload as PocketExportPayload).pockets) {
-      const old = p as Record<string, unknown>
-      const oldId = old.id as string
-      const isMain = oldId === MAIN_POCKET_ID || old.type === 'main'
-      const newId_ = newId('pocket')
-      pocketIdMap.set(oldId, newId_)
-
-      const name = (old.name as string) || 'Pocket'
-      const baseName = exportedBy ? `${name} ${exportedBy}` : name
-      const displayName = ensureUniqueName(baseName)
-      const pocketType = isMain ? 'spending' : ((old.type as string) || 'spending')
-
-      newPockets.push({
-        ...old,
-        id: newId_,
-        name: displayName,
-        type: pocketType,
-        balance: 0,
-        color: (old.color as string) || DEFAULT_POCKET_COLOR,
+    if (data.exportType === 'pocket') {
+      const pocket = data.pockets[0]!.id
+      requireValid(row.pocketId === pocket || row.transferToPocketId === pocket)
+      if (row.type === 'transfer') {
+        row.type = row.transferToPocketId === pocket ? 'income' : 'expense'
+        row.pocketId = pocket
+        delete row.transferToPocketId
+        delete row.transferToGoalId
+        delete row.goalId
+      }
+      continue
+    }
+    if (!pocketIds.has(row.pocketId)) {
+      missing++
+      row.pocketId = MAIN_POCKET_ID
+    }
+    if (row.transferToPocketId && !pocketIds.has(row.transferToPocketId)) {
+      missing++
+      row.transferToPocketId = MAIN_POCKET_ID
+    }
+    if (row.goalId && !goalIds.has(row.goalId)) {
+      missing++
+      if (row.type === 'transfer') {
+        row.pocketId = row.transferToPocketId!
+        row.type = 'income'
+        delete row.transferToPocketId
+      }
+      delete row.goalId
+    }
+    if (row.transferToGoalId && !goalIds.has(row.transferToGoalId)) {
+      missing++
+      delete row.transferToGoalId
+      row.type = 'expense'
+    }
+  }
+  for (const s of splits.added) {
+    const tx = s.expense_id && txById.get(s.expense_id)
+    requireValid(
+      pocketIds.has(s.pocket_id) &&
+        (!s.expense_id ||
+          (tx &&
+            tx.referenceId === s.id &&
+            tx.referenceType === 'split' &&
+            tx.type === 'expense' &&
+            tx.amount === s.my_portion &&
+            tx.pocketId === s.pocket_id)),
+    )
+  }
+  for (const r of recurring.added) requireValid(pocketIds.has(r.pocket_id))
+  if (!restore) {
+    // Merging a partial history cannot silently overdraw a locally funded account.
+    for (const compute of [computePocketBalances, computeGoalPrincipal]) {
+      const before = compute(current.transactions)
+      const after = compute(transactions.all)
+      const localIds = new Set(
+        (compute === computePocketBalances ? current.pockets : current.goals).map((row) => row.id),
+      )
+      for (const id of Object.keys(after)) {
+        if (!(id in before) && !localIds.has(id) && id !== MAIN_POCKET_ID) delete after[id]
+      }
+      try {
+        checkBalance(before, after, 'IMPORT')
+      } catch {
+        throw new Error(
+          'Penggabungan membuat saldo lokal negatif. Periksa riwayat dan ID yang sama.',
+        )
+      }
+    }
+  }
+  const activity = current.activity
+  for (const [id, entries] of Object.entries(data.activity)) {
+    requireValid(goalIds.has(id))
+    const stored = activity[id] ?? []
+    const dates = new Set(stored.map((e) => e.date))
+    const added = entries.filter((e) => !dates.has(e.date))
+    duplicates += entries.length - added.length
+    activity[id] = merge(stored, added).all
+  }
+  const writes: Record<string, string> = {
+    [keys.pockets]: JSON.stringify(pockets.all),
+    [keys.goals]: JSON.stringify(goals.all),
+    [keys.transactions]: JSON.stringify(transactions.all),
+    [keys.splits]: JSON.stringify(splits.all),
+    [keys.recurring]: JSON.stringify(recurring.all),
+    [keys.activity]: JSON.stringify(activity),
+  }
+  if (restore) {
+    if (!current.profile && data.profile && typeof data.profile.name === 'string') {
+      const {
+        name,
+        phone,
+        showBalance,
+        notificationFrequency,
+        notificationTime,
+        notificationCustomDays,
+        notificationsEnabled,
+      } = data.profile
+      writes[keys.profile] = JSON.stringify({
+        name,
+        phone: typeof phone === 'string' ? phone : '',
+        showBalance: showBalance === true,
+        notificationFrequency,
+        notificationTime,
+        notificationCustomDays,
+        notificationsEnabled,
       })
     }
-
-    const now = new Date().toISOString()
-    const newTx: unknown[] = []
-    for (const t of (payload as PocketExportPayload).transactions) {
-      const x = t as Record<string, unknown>
-      const pid = x.pocketId as string
-      const tid = x.transferToPocketId as string | undefined
-      const srcOk = pocketIdMap.has(pid)
-      const dstOk = !tid || pocketIdMap.has(tid)
-      if (!srcOk || !dstOk) continue
-      const date = typeof x.date === 'string' ? validateAndFixDate(x.date) : (x.date as string) || now.slice(0, 10)
-      newTx.push({
-        ...x,
-        id: newId('tx'),
-        pocketId: pocketIdMap.get(pid)!,
-        transferToPocketId: tid ? pocketIdMap.get(tid) : undefined,
-        date,
-        createdAt: x.createdAt ?? now,
-        updatedAt: x.updatedAt ?? now,
-      })
-    }
-
-    const mergedPockets = [...(Array.isArray(existingPockets) ? existingPockets : []), ...newPockets]
-    const mergedTx = [...(Array.isArray(existingTx) ? existingTx : []), ...newTx]
-
-    try {
-      localStorage.setItem(STORAGE_KEYS.POCKETS, JSON.stringify(mergedPockets))
-      localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(mergedTx))
-    } catch (e) {
-      throw new Error(
-        `Gagal menyimpan data yang diimpor: ${e instanceof Error ? e.message : 'Error penyimpanan'}`,
-      )
-    }
-
-    const profile = JSON.parse(localStorage.getItem(STORAGE_KEYS.PROFILE) || 'null') as { name?: string } | null
-    return {
-      transactionCount: newTx.length,
-      pocketCount: newPockets.length,
-      profileName: profile?.name || 'User',
-    }
+    if (!current.profile && (data.theme === 'dark' || data.theme === 'light'))
+      writes[keys.theme] = data.theme
+    if (!current.profile && (data.language === 'id' || data.language === 'en'))
+      writes[keys.language] = data.language
   }
-
-  // Legacy format: append pockets (if present) and transactions
-  if (!validateImportData(payload)) {
-    throw new Error(
-      'Struktur data backup tidak valid. File mungkin rusak atau dari versi yang tidak kompatibel.',
-    )
-  }
-
-  const legacyData = payload as ExportData
-  const existingPockets: unknown[] = JSON.parse(
-    localStorage.getItem(STORAGE_KEYS.POCKETS) || '[]',
-  )
-  const existingGoals: unknown[] = JSON.parse(
-    localStorage.getItem(STORAGE_KEYS.GOALS) || '[]',
-  )
-  const existingTx: unknown[] = JSON.parse(
-    localStorage.getItem(STORAGE_KEYS.TRANSACTIONS) || '[]',
-  )
-
-  const pocketIdMap = new Map<string, string>()
-  const goalIdMap = new Map<string, string>()
-  let newPocketsCount = 0
-  let newGoalsCount = 0
-
-  // Helper: ensure unique pocket name
-  function ensureUniquePocketName(baseName: string): string {
-    const existing = (existingPockets as Array<{ name?: string }>).map((x) => x.name)
-    let name = baseName
-    let n = 1
-    while (existing.includes(name)) {
-      name = `${baseName} (${n})`
-      n++
-    }
-    return name
-  }
-
-  // Restore pockets if present (Main Pocket becomes new pocket with unique name, editable/deletable)
-  if (Array.isArray(legacyData.pockets) && legacyData.pockets.length > 0) {
-    const profile = legacyData.profile as { name?: string } | undefined
-    const profileName = typeof profile?.name === 'string' ? profile.name.trim() : undefined
-
-    for (const p of legacyData.pockets) {
-      const old = p as Record<string, unknown>
-      const oldId = old.id as string
-      const newId_ = newId('pocket')
-      pocketIdMap.set(oldId, newId_)
-
-      let displayName: string
-      let pocketType: string
-
-      if (oldId === MAIN_POCKET_ID || old.type === 'main') {
-        // Main Pocket: import as new pocket with unique name (e.g. "Main Pocket Robby"), type spending
-        const baseName = `Main Pocket${profileName ? ` ${profileName}` : ''}`.trim() || 'Main Pocket'
-        displayName = ensureUniquePocketName(baseName)
-        pocketType = 'spending'
-      } else {
-        displayName = ensureUniquePocketName((old.name as string) || 'Pocket')
-        pocketType = (old.type as string) || 'spending'
-      }
-
-      newPocketsCount++
-      const newPocket = {
-        ...old,
-        id: newId_,
-        name: displayName,
-        type: pocketType,
-        balance: 0,
-        color: (old.color as string) || DEFAULT_POCKET_COLOR,
-      }
-      existingPockets.push(newPocket)
-    }
-    try {
-      localStorage.setItem(STORAGE_KEYS.POCKETS, JSON.stringify(existingPockets))
-    } catch (e) {
-      throw new Error(
-        `Gagal menyimpan kantong yang diimpor: ${e instanceof Error ? e.message : 'Error penyimpanan'}`,
-      )
-    }
-  }
-
-  // Restore goals if present
-  if (Array.isArray(legacyData.goals) && legacyData.goals.length > 0) {
-    for (const g of legacyData.goals) {
-      const old = g as Record<string, unknown>
-      const oldId = old.id as string
-      const newId_ = newId('goal')
-      goalIdMap.set(oldId, newId_)
-      newGoalsCount++
-      existingGoals.push({
-        ...old,
-        id: newId_,
-      })
-    }
-    try {
-      localStorage.setItem(STORAGE_KEYS.GOALS, JSON.stringify(existingGoals))
-    } catch (e) {
-      throw new Error(
-        `Gagal menyimpan goal yang diimpor: ${e instanceof Error ? e.message : 'Error penyimpanan'}`,
-      )
-    }
-  }
-
-  const legacyTx = legacyData.transactions as Array<Record<string, unknown>>
-  const now = new Date().toISOString()
-  const appended = legacyTx.map((t) => {
-    const date = typeof t.date === 'string' ? validateAndFixDate(t.date) : (t.date as string) || now.slice(0, 10)
-    const pid = (t.pocketId as string) || MAIN_POCKET_ID
-    const tid = t.transferToPocketId as string | undefined
-    const gid = t.goalId as string | undefined
-    const transferToGid = t.transferToGoalId as string | undefined
-    const newPid = pocketIdMap.get(pid) ?? MAIN_POCKET_ID
-    const newTid = tid ? (pocketIdMap.get(tid) ?? MAIN_POCKET_ID) : undefined
-    const newGid = gid ? (goalIdMap.get(gid) ?? gid) : undefined
-    const newTransferToGid = transferToGid ? (goalIdMap.get(transferToGid) ?? transferToGid) : undefined
-    return {
-      ...t,
-      id: newId('tx'),
-      pocketId: newPid,
-      transferToPocketId: newTid,
-      ...(newGid !== undefined && { goalId: newGid }),
-      ...(newTransferToGid !== undefined && { transferToGoalId: newTransferToGid }),
-      date,
-      createdAt: t.createdAt ?? now,
-      updatedAt: t.updatedAt ?? now,
-    }
-  })
-
-  const mergedTx = [...(Array.isArray(existingTx) ? existingTx : []), ...appended]
-
-  try {
-    localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(mergedTx))
-  } catch (e) {
-    throw new Error(
-      `Gagal menyimpan data yang diimpor: ${e instanceof Error ? e.message : 'Error penyimpanan'}`,
-    )
-  }
-
-  const profile = JSON.parse(localStorage.getItem(STORAGE_KEYS.PROFILE) || 'null') as { name?: string } | null
   return {
-    transactionCount: appended.length,
-    pocketCount: newPocketsCount > 0 ? newPocketsCount : undefined,
-    goalCount: newGoalsCount > 0 ? newGoalsCount : undefined,
-    profileName: profile?.name || 'User',
+    writes,
+    summary: {
+      mode: restore ? 'restore' : 'merge',
+      transactionCount: transactions.count,
+      pocketCount: pockets.count,
+      goalCount: goals.count,
+      splitCount: splits.count,
+      recurringCount: recurring.count,
+      duplicates,
+      missing,
+    },
   }
 }
 
+export type ImportResult = ReturnType<typeof planImport>['summary']
+
+export async function previewImport(file: File, passphrase: string) {
+  const data = await decode(file, passphrase)
+  const snapshot = Object.values(keys).map((key) => localStorage.getItem(key))
+  const { writes, summary } = planImport(data)
+  return {
+    summary,
+    apply: () =>
+      withLedgerLock(() => {
+        if (Object.values(keys).some((key, i) => localStorage.getItem(key) !== snapshot[i])) {
+          throw new Error('Data lokal berubah. Tinjau ulang cadangan sebelum melanjutkan.')
+        }
+        commitStorage(writes)
+        return summary
+      }),
+  }
+}
+
+export async function importData(file: File, passphrase: string) {
+  return (await previewImport(file, passphrase)).apply()
+}

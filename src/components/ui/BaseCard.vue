@@ -7,8 +7,8 @@ defineSlots<{
 </script>
 
 <template>
-  <div class="card border border-slate-200 dark:border-slate-700 dark:bg-slate-800/70">
-    <div v-if="$slots.header" class="mb-4 border-b border-slate-200 pb-4 dark:border-slate-700">
+  <div class="card">
+    <div v-if="$slots.header" class="panel-heading mb-4">
       <slot name="header" />
     </div>
     <slot />

@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { computed } from 'vue'
+import { useThemeStore } from '@/stores/theme'
 import { Bar, Line, Doughnut } from 'vue-chartjs'
 import {
   Chart as ChartJS,
@@ -36,17 +38,12 @@ const props = withDefaults(defineProps<Props>(), {
   chartType: 'bar',
 })
 
-const colors = [
-  '#10b981', // green-500
-  '#3b82f6', // blue-500
-  '#f59e0b', // amber-500
-  '#ef4444', // red-500
-  '#8b5cf6', // violet-500
-  '#ec4899', // pink-500
-  '#06b6d4', // cyan-500
-  '#84cc16', // lime-500
-]
+const theme = useThemeStore()
+const muted = computed(() => theme.theme === 'dark' ? '#c5bfb8' : '#69635d')
+const colors = ['#976847', '#edc9a6', '#4f5148', '#d59673', '#a8aa93', '#9b817c', '#e8bb7d', '#78604f']
 
+const {t} = useI18n()
+const summary = computed(() => [t('transaction.categoryLabel'), ...props.transactionsByCategory.map(row => row.category + ' ' + formatIDR(row.total))].join('. '))
 const chartData = computed(() => {
   const labels = props.transactionsByCategory.map((item) => item.category)
   const data = props.transactionsByCategory.map((item) => item.total)
@@ -74,10 +71,10 @@ const chartData = computed(() => {
       {
         label: 'Amount (IDR)',
         data,
-        backgroundColor: props.chartType === 'bar' ? '#10b981' : 'rgba(16, 185, 129, 0.1)',
-        borderColor: props.chartType === 'line' ? '#10b981' : undefined,
+        backgroundColor: props.chartType === 'bar' ? theme.theme === 'dark' ? '#e9c09f' : '#876047' : 'rgba(154, 104, 63, 0.1)',
+        borderColor: props.chartType === 'line' ? theme.theme === 'dark' ? '#e9c09f' : '#876047' : undefined,
         borderWidth: props.chartType === 'line' ? 3 : undefined,
-        pointBackgroundColor: props.chartType === 'line' ? '#10b981' : undefined,
+        pointBackgroundColor: props.chartType === 'line' ? theme.theme === 'dark' ? '#e9c09f' : '#876047' : undefined,
         pointBorderColor: props.chartType === 'line' ? '#ffffff' : undefined,
         pointBorderWidth: props.chartType === 'line' ? 2 : undefined,
         pointRadius: props.chartType === 'line' ? 5 : undefined,
@@ -99,6 +96,7 @@ const chartOptions = computed(() => {
         display: props.chartType === 'doughnut',
         position: 'bottom' as const,
         labels: {
+          color: muted.value,
           padding: 15,
           usePointStyle: true,
           font: {
@@ -108,7 +106,7 @@ const chartOptions = computed(() => {
     },
     tooltip: {
       callbacks: {
-          label: (context: { parsed: number | { y?: number } }) => {
+          label: (context: { parsed: number | { y?: number | null } }) => {
             const value = props.chartType === 'doughnut' 
               ? (typeof context.parsed === 'number' ? context.parsed : 0)
               : (typeof context.parsed === 'object' && context.parsed?.y != null ? context.parsed.y : 0)
@@ -133,16 +131,17 @@ const chartOptions = computed(() => {
       },
     },
     animation: {
-      duration: 600,
+      duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 320,
       easing: 'easeOutQuart' as const,
     },
   }
 
   if (props.chartType !== 'doughnut') {
-    baseOptions.scales = {
+    return { ...baseOptions, scales: {
     y: {
       beginAtZero: true,
       ticks: {
+        color: muted.value,
         callback: (value: string | number) => {
           const numValue = typeof value === 'string' ? parseFloat(value) : value
           return formatIDR(numValue)
@@ -153,16 +152,15 @@ const chartOptions = computed(() => {
         },
       },
       x: {
+        ticks: { color: muted.value },
         grid: {
           display: false,
     },
   },
 }
-  } else {
-    baseOptions.cutout = '60%'
+    }
   }
-
-  return baseOptions
+  return { ...baseOptions, cutout:'60%' }
 })
 </script>
 
@@ -171,9 +169,9 @@ const chartOptions = computed(() => {
     'transition-all duration-300',
     chartType === 'doughnut' ? 'h-80' : 'h-64'
   ]">
-    <Bar v-if="chartType === 'bar'" :data="chartData" :options="chartOptions" />
-    <Line v-else-if="chartType === 'line'" :data="chartData" :options="chartOptions" />
-    <Doughnut v-else-if="chartType === 'doughnut'" :data="chartData" :options="chartOptions" />
+    <Bar v-if="chartType === 'bar'" :aria-label="summary" :data="chartData" :options="chartOptions" />
+    <Line v-else-if="chartType === 'line'" :aria-label="summary" :data="chartData" :options="chartOptions" />
+    <Doughnut v-else-if="chartType === 'doughnut'" :aria-label="summary" :data="chartData" :options="chartOptions" />
   </div>
 </template>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
@@ -13,6 +13,7 @@ interface Props {
 const props = defineProps<Props>()
 
 const { t } = useI18n()
+const fileErrorId = useId()
 
 const emit = defineEmits<{
   close: []
@@ -24,7 +25,6 @@ const emit = defineEmits<{
 const selectedFile = ref<File | null>(null)
 const passphrase = ref('')
 const isLoading = ref(false)
-const showPassphrase = ref(false)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const errors = ref({
   file: '',
@@ -34,7 +34,6 @@ const errors = ref({
 function resetForm() {
   selectedFile.value = null
   passphrase.value = ''
-  showPassphrase.value = false
   errors.value = { file: '', passphrase: '' }
   if (fileInputRef.value) {
     fileInputRef.value.value = ''
@@ -105,7 +104,7 @@ const fileName = computed(() => {
 
 <template>
   <BottomSheet :is-open="isOpen" :title="t('dataManagement.importModal.title')"
-    :subtitle="t('dataManagement.importModal.subtitle')" max-height="70" @close="handleClose">
+    :subtitle="t('dataManagement.importModal.subtitle')" max-height="85" @close="handleClose">
     <div class="space-y-4">
       <div class="rounded-lg bg-blue-50 p-3 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
         <div class="flex items-start gap-2">
@@ -121,41 +120,32 @@ const fileName = computed(() => {
 
       <div class="space-y-3">
         <div>
-          <label class="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
+          <p class="mb-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
             {{ t('dataManagement.importModal.fileLabel') }}
-          </label>
+          </p>
           <div class="space-y-2">
-            <label
-              class="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-300 bg-white px-4 py-3 transition hover:border-brand dark:border-slate-600 dark:bg-slate-700">
+            <button type="button" :aria-describedby="errors.file ? fileErrorId : undefined" @click="fileInputRef?.click()"
+              class="flex w-full text-left cursor-pointer items-center gap-3 rounded-lg border border-slate-300 bg-white px-4 py-3 transition hover:border-brand dark:border-slate-600 dark:bg-slate-700">
               <font-awesome-icon :icon="['fas', 'upload']" class="text-slate-400" />
-              <span class="flex-1 text-sm text-slate-700 dark:text-slate-300">
+              <span class="min-w-0 flex-1 [overflow-wrap:anywhere] text-sm text-slate-700 dark:text-slate-300">
                 {{ fileName }}
               </span>
               <span
-                class="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 dark:bg-slate-600 dark:text-slate-300">
+                class="rounded-lg bg-[var(--ink)] px-3 py-2 text-[13px] font-semibold text-[var(--paper)]">
                 {{ t('dataManagement.importModal.chooseFile') }}
               </span>
-              <input ref="fileInputRef" type="file" accept=".json,application/json" class="hidden" @change="handleFileSelect" />
-            </label>
-            <p v-if="errors.file" class="text-sm text-red-600 dark:text-red-400">
+            </button>
+            <input hidden ref="fileInputRef" type="file" accept=".json,application/json" @change="handleFileSelect" />
+            <p v-if="errors.file" role="alert" :id="fileErrorId" class="text-sm text-red-700 dark:text-red-400">
               {{ errors.file }}
             </p>
           </div>
         </div>
 
-        <div class="relative sm:space-y-0 -space-y-8">
+        <div class="relative">
           <BaseInput v-model="passphrase" :label="t('dataManagement.importModal.passphraseLabel')"
-            :type="showPassphrase ? 'text' : 'password'" :error="errors.passphrase"
+            type="password" revealable autocomplete="off" :error="errors.passphrase"
             :placeholder="t('dataManagement.importModal.passphrasePlaceholder')" />
-          <button type="button" @click.stop.prevent="showPassphrase = !showPassphrase"
-            class="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors">
-            <div class="absolute sm:top-1/2 sm:translate-y-1  right-4 top-1/2 -translate-y-0.5">
-              <div class="flex gap-1.5 items-center">
-                <font-awesome-icon :icon="['fas', showPassphrase ? 'eye-slash' : 'eye']" class="h-4 w-4" />
-                <!-- <span>{{ showPassphrase ? t('common.hide') : t('common.show') }}</span> -->
-              </div>
-            </div>
-          </button>
         </div>
       </div>
 

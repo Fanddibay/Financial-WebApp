@@ -5,7 +5,7 @@
 export interface LicenseToken {
   token: string
   device_id: string | null
-  status: 'active' | 'inactive' | 'disabled' // Note: 'disabled' may not be in DB CHECK constraint
+  status: 'active' | 'inactive' | 'disabled'
   activated_at: string | null
 }
 

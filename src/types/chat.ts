@@ -1,4 +1,12 @@
+export interface ActivityReport {
+  title: string
+  income: number
+  spending: number
+  categories: { name: string; amount: number }[]
+}
+
 export interface ChatMessage {
+  report?: ActivityReport
   id: string
   role: 'user' | 'assistant'
   content: string
@@ -6,6 +14,8 @@ export interface ChatMessage {
 }
 
 export interface ChatContext {
+  /** Exact period totals calculated locally. Never included in external requests. */
+  report?: ActivityReport
   /** User's active language ('id' | 'en'). Chatbot responds in this language. */
   locale?: 'id' | 'en'
   /** Goals with current balance and target for goal-related questions */

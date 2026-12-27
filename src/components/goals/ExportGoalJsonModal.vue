@@ -27,7 +27,6 @@ const emit = defineEmits<{
 }>()
 
 const passphrase = ref('')
-const showPassphrase = ref(false)
 const isLoading = ref(false)
 const error = ref('')
 
@@ -65,7 +64,6 @@ async function handleExport() {
 
 function handleClose() {
   passphrase.value = ''
-  showPassphrase.value = false
   error.value = ''
   emit('close')
 }
@@ -76,15 +74,8 @@ function handleClose() {
     max-height="60" @close="handleClose">
     <div class="space-y-3 relative">
       <BaseInput v-model="passphrase" :label="t('goal.exportJsonPassphrase')"
-        :type="showPassphrase ? 'text' : 'password'" :error="error"
+        type="password" revealable autocomplete="off" :error="error"
         :placeholder="t('goal.exportJsonPassphrasePlaceholder')" />
-      <button type="button"
-        class="absolute md:right-4 -right-2 top-1/2 -translate-y-[50%] flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300"
-        @click="showPassphrase = !showPassphrase">
-        <div class="flex gap-1.5 items-center">
-          <font-awesome-icon :icon="['fas', showPassphrase ? 'eye-slash' : 'eye']" class="h-4 w-4" />
-        </div>
-      </button>
     </div>
 
     <template #footer>

@@ -6,6 +6,7 @@ A production-ready Vue 3 Progressive Web App for tracking income and expenses wi
 
 - ✅ **Full CRUD Operations** - Create, Read, Update, Delete transactions
 - ✅ **PWA Support** - Installable, offline-capable Progressive Web App
+- **[Scheduled Web Push](docs/revamp/push.md)** lets each device opt into local-time reminders delivered through Supabase Cron, Vault and Edge Functions.
 - ✅ **AI Chatbot Assistant** - Intelligent financial assistant with OpenAI integration
 - ✅ **IDR Currency** - Indonesian Rupiah formatting throughout
 - ✅ **Modular Data Layer** - Easy to swap localStorage for Supabase/REST API
@@ -26,7 +27,7 @@ A production-ready Vue 3 Progressive Web App for tracking income and expenses wi
 - **Tailwind CSS 3** - Utility-first CSS
 - **Font Awesome 7** - Icons
 - **Vite PWA Plugin** - Service worker & manifest
-- **OpenAI API** - AI chatbot (optional, falls back to mock service)
+- **OpenAI API** - AI chatbot (optional, falls back to local analysis)
 
 ## Project Structure
 
@@ -48,7 +49,7 @@ src/
 │       └── ChatWindow.vue
 ├── services/
 │   ├── transactionService.ts  # Data layer (localStorage → API ready)
-│   └── chatService.ts         # AI chatbot service (OpenAI/Mock)
+│   └── chatService.ts         # AI chatbot service (local or server)
 ├── stores/
 │   ├── transaction.ts   # Pinia store for transactions
 │   └── chat.ts          # Pinia store for chatbot
@@ -151,18 +152,11 @@ The app includes an AI-powered financial assistant chatbot:
 
 - **Floating Chat Button** - Always accessible in bottom-right corner
 - **Context-Aware** - Knows your current financial summary and recent transactions
-- **Modular AI Service** - Supports OpenAI API or mock service for development
+- **Modular AI Service** - Supports OpenAI API or local analysis
 
-### Setup OpenAI (Optional)
+### Optional external chat
 
-1. Get an OpenAI API key from [OpenAI Platform](https://platform.openai.com/)
-2. Add to `.env` file:
-   ```env
-   VITE_OPENAI_API_KEY=your-api-key-here
-   ```
-3. Or configure in the app (stored in localStorage)
-
-**Without API Key**: The app uses a mock service with predefined responses for development/testing.
+Minfan runs locally by default. External chat requires a server-side OpenAI key, a verified license and consent for each request. See the [release guide](docs/revamp/phase-1.md) before enabling it.
 
 ### Chat Features
 
@@ -201,64 +195,13 @@ To use a different AI provider:
 - **Web Manifest** - Installable on mobile/desktop
 - **Auto-update** - Service worker updates automatically
 
-## Scripts
-
-| Command             | Description                   |
-| ------------------- | ----------------------------- |
-| `npm run dev`       | Start development server      |
-| `npm run build`     | Type check + production build |
-| `npm run preview`   | Preview production build      |
-| `npm run lint`      | Run ESLint + Prettier         |
-| `npm run test:unit` | Run Vitest unit tests         |
-
 ## Supabase License Token System
 
 The app includes a license token system for premium features using Supabase.
 
 ### Setup
 
-1. **Install Dependencies**
-
-   ```bash
-   npm install @supabase/supabase-js
-   ```
-
-2. **Environment Variables**
-
-   Create `.env` file in project root:
-
-   ```env
-   VITE_SUPABASE_URL=https://yfjxcxvgxfdruxfhsbrk.supabase.co
-   VITE_SUPABASE_ANON_KEY=sb_publishable_50YVF8IQC7otBPc_EYexkw_VCgrgthd
-   ```
-
-   For production (Netlify/Vercel), add these as environment variables in your hosting platform.
-
-3. **Setup Supabase Table**
-   - Go to [Supabase Dashboard](https://supabase.com/dashboard)
-   - Select your project → **SQL Editor**
-   - Copy and paste the contents of `supabase-setup.sql`
-   - Click **Run**
-
-   This will create the `license_tokens` table, enable RLS, create policies, and insert 5 initial tokens.
-
-4. **Test Tokens**
-
-   Initial tokens available:
-   - `A1b2C3d4E5f!`
-   - `X9y8Z7w6V5u@`
-   - `M3n2O1p0Q9r#`
-   - `S7t6U5v4W3x$`
-   - `K1l2M3n4O5p%`
-
-   Test by going to Profile page → Token & License section.
-
-### Features
-
-- ✅ One-device-per-license enforcement
-- ✅ Cross-browser support
-- ✅ Network error handling
-- ✅ Feature gating (Basic: 3x limit, Premium: unlimited)
+Follow the [phase 1 migration and rollout guide](docs/revamp/phase-1.md). The browser only needs the public Supabase URL and publishable key. Set the admin role in server-managed app metadata. Never issue keys from the frontend or run older seed scripts.
 
 ## Deployment
 
@@ -269,7 +212,7 @@ The app includes a license token system for premium features using Supabase.
 3. Click "Add New Project" → Import your repository
 4. Framework preset: **Vite** (auto-detected)
 5. Add environment variables if needed:
-   - `VITE_OPENAI_API_KEY` (optional)
+   - `VITE_EXTERNAL_CHAT` (optional, defaults to false)
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
 6. Click "Deploy"
@@ -343,10 +286,7 @@ npm run build
 
 ### License Token Issues
 
-- **"Missing Supabase environment variables"**: Ensure `.env` file exists and restart dev server
-- **"Invalid or inactive license token"**: Verify token exists in Supabase table and RLS policies are set
-- **"Network error"**: Check internet connection and Supabase project status
-- **"License already active on another device"**: This is expected - deactivate on other device first
+An unavailable verifier leaves new activation pending. Confirm that the Edge Functions and database migration are deployed as a matching set. Reconcile historical manual keys against trusted issuance records before moving devices.
 
 ### Service Worker Issues
 
@@ -360,9 +300,10 @@ npm run build
 | Command             | Description                   |
 | ------------------- | ----------------------------- |
 | `npm run dev`       | Start development server      |
-| `npm run build`     | Type check + production build |
+| `npm run build`     | Create a production build |
 | `npm run preview`   | Preview production build      |
-| `npm run lint`      | Run ESLint + Prettier         |
+| `npm run lint`      | Check application code with ESLint         |
+| `npm run type-check` | Check app, tests and build configuration |
 | `npm run test:unit` | Run Vitest unit tests         |
 
 ## License

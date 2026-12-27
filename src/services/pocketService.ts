@@ -1,3 +1,4 @@
+import { readList } from './storage'
 import type { Pocket, CreatePocketData } from '@/types/pocket'
 import { DEFAULT_POCKET_COLOR } from '@/utils/pocketColors'
 
@@ -14,14 +15,7 @@ function ensureColor(p: Pocket): Pocket {
 }
 
 function getPockets(): Pocket[] {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    const raw = stored ? JSON.parse(stored) : []
-    const list = Array.isArray(raw) ? raw : []
-    return list.map((p: Pocket) => ensureColor(p))
-  } catch {
-    return []
-  }
+  return readList<Pocket>(STORAGE_KEY).map(ensureColor)
 }
 
 function savePockets(pockets: Pocket[]): void {
@@ -96,12 +90,4 @@ export function updatePocket(id: string, data: Partial<Pick<Pocket, 'name' | 'ic
   pockets[idx] = updated
   savePockets(pockets)
   return updated
-}
-
-export function deletePocket(id: string): void {
-  if (id === MAIN_POCKET_ID) {
-    throw new Error('Cannot delete Main Pocket')
-  }
-  const pockets = getPockets().filter((p) => p.id !== id)
-  savePockets(pockets)
 }

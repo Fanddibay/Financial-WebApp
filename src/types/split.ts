@@ -1,4 +1,8 @@
+export type SplitMode = 'equal' | 'custom' | 'items'
+
 export interface SplitItem {
+  /** Shared lines are stored once and apportioned among everyone. */
+  shared?: boolean
   name: string
   /** qty x unit_price = price */
   qty?: number
@@ -10,6 +14,8 @@ export interface SplitItem {
 export interface SplitParticipant {
   name: string
   amount: number
+  paid_at?: string
+  discount_share?: number
   isMe?: boolean
   /** Itemized: subtotal from assigned items */
   subtotal?: number
@@ -22,6 +28,10 @@ export interface SplitParticipant {
 }
 
 export interface Split {
+  mode?: SplitMode
+  tracking?: boolean
+  /** Fixed reduction applied to the bill after fees. */
+  discount?: number
   id: string
   place_name: string
   /** Legacy: direct total. Itemized: computed from items */

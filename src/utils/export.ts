@@ -1,11 +1,10 @@
-import * as XLSX from 'xlsx'
-import jsPDF from 'jspdf'
-import autoTable from 'jspdf-autotable'
 import type { Transaction } from '@/types/transaction'
 import { formatIDR } from './currency'
 
 /** Escape CSV cell (quotes, newlines) */
 function escapeCsvCell(s: string): string {
+  // Spreadsheet applications may interpret untrusted labels as formulas.
+  if (/^\s*[=+@-]/.test(s)) s = "'" + s
   if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`
   return s
 }
@@ -26,7 +25,7 @@ export function exportToCSV(
   const rows = transactions.map((t) => {
     const type = t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense'
     const base = [
-      new Date(t.date).toLocaleDateString('id-ID'),
+      new Date(t.date.slice(0,10)+'T00:00:00').toLocaleDateString('id-ID'),
       type,
       t.description,
       t.category,
@@ -53,12 +52,12 @@ export function exportToCSV(
 /**
  * Export transactions to Excel (XLSX)
  */
-export function exportToXLSX(transactions: Transaction[], filename = 'transactions.xlsx') {
+export async function exportToXLSX(transactions: Transaction[], filename = 'transactions.xlsx') {
   // Prepare data for Excel
   const data = transactions.map((t) => {
     const type = t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense'
     return {
-      Date: new Date(t.date).toLocaleDateString('id-ID'),
+      Date: new Date(t.date.slice(0,10)+'T00:00:00').toLocaleDateString('id-ID'),
       Type: type,
       Description: t.description,
       Category: t.category,
@@ -68,6 +67,7 @@ export function exportToXLSX(transactions: Transaction[], filename = 'transactio
   })
 
   // Create workbook and worksheet
+  const XLSX = await import('xlsx')
   const wb = XLSX.utils.book_new()
   const ws = XLSX.utils.json_to_sheet(data)
 
@@ -91,11 +91,12 @@ export function exportToXLSX(transactions: Transaction[], filename = 'transactio
 /**
  * Export transactions to PDF
  */
-export function exportToPDF(transactions: Transaction[], summary?: {
+export async function exportToPDF(transactions: Transaction[], summary?: {
   totalIncome: number
   totalExpenses: number
   balance: number
 }, filename = 'transactions.pdf') {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'),import('jspdf-autotable')])
   const doc = new jsPDF()
 
   // Title
@@ -116,7 +117,7 @@ export function exportToPDF(transactions: Transaction[], summary?: {
   const tableData = transactions.map((t) => {
     const type = t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense'
     return [
-      new Date(t.date).toLocaleDateString('id-ID'),
+      new Date(t.date.slice(0,10)+'T00:00:00').toLocaleDateString('id-ID'),
       type,
       t.description,
       t.category,
@@ -157,43 +158,45 @@ export function exportToPDF(transactions: Transaction[], summary?: {
 /**
  * Export summary to PDF
  */
-export function exportSummaryToPDF(summary: {
+export async function exportSummaryToPDF(summary: {
   totalIncome: number
   totalExpenses: number
   balance: number
   incomeCount: number
   expenseCount: number
-}, filename = 'financial-summary.pdf') {
+}, filename = 'financial-summary.pdf', period?: string, locale = 'en') {
+  const { jsPDF } = await import('jspdf')
   const doc = new jsPDF()
 
   // Title
   doc.setFontSize(18)
-  doc.text('Financial Summary Report', 14, 20)
+  const id = locale === 'id'
+  doc.text(id ? 'Laporan keuangan' : 'Financial Summary Report', 14, 20)
 
   // Summary details
   doc.setFontSize(12)
-  doc.text('Financial Overview', 14, 35)
+  doc.text([id ? 'Ringkasan' : 'Financial Overview', period].filter(Boolean).join(' - '), 14, 35)
 
   doc.setFontSize(10)
   let yPos = 42
 
-  doc.text(`Total Income: ${formatIDR(summary.totalIncome)}`, 14, yPos)
+  doc.text(`${id ? 'Total pemasukan' : 'Total Income'}: ${formatIDR(summary.totalIncome)}`, 14, yPos)
   yPos += 7
-  doc.text(`Income Transactions: ${summary.incomeCount}`, 14, yPos)
+  doc.text(`${id ? 'Transaksi masuk' : 'Income Transactions'}: ${summary.incomeCount}`, 14, yPos)
   yPos += 10
 
-  doc.text(`Total Expenses: ${formatIDR(summary.totalExpenses)}`, 14, yPos)
+  doc.text(`${id ? 'Total pengeluaran' : 'Total Expenses'}: ${formatIDR(summary.totalExpenses)}`, 14, yPos)
   yPos += 7
-  doc.text(`Expense Transactions: ${summary.expenseCount}`, 14, yPos)
+  doc.text(`${id ? 'Transaksi keluar' : 'Expense Transactions'}: ${summary.expenseCount}`, 14, yPos)
   yPos += 10
 
   doc.setFontSize(12)
-  doc.text(`Net Balance: ${formatIDR(summary.balance)}`, 14, yPos)
+  doc.text(`${id ? 'Selisih' : 'Net Balance'}: ${formatIDR(summary.balance)}`, 14, yPos)
 
   // Add date
   yPos += 15
   doc.setFontSize(8)
-  doc.text(`Generated on: ${new Date().toLocaleString('id-ID')}`, 14, yPos)
+  doc.text(`${id ? 'Dibuat pada' : 'Generated on'}: ${new Date().toLocaleString(id ? 'id-ID' : 'en-GB')}`, 14, yPos)
 
   // Save PDF
   doc.save(filename)

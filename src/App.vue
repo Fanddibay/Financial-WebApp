@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue'
-import { useRoute } from 'vue-router'
-import { RouterView } from 'vue-router'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
+import { useKeyboardViewport } from '@/composables/useKeyboardViewport'
+import { usePageMotion } from '@/composables/usePageMotion'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import { useRecurringStore } from '@/stores/recurring'
 import { useToastStore } from '@/stores/toast'
 import { useI18n } from 'vue-i18n'
 import BottomNav from '@/components/navigation/BottomNav.vue'
 import AdminBottomNav from '@/components/admin/AdminBottomNav.vue'
-import ChatButton from '@/components/chat/ChatButton.vue'
 import ChatWindow from '@/components/chat/ChatWindow.vue'
 import Toast from '@/components/ui/Toast.vue'
 import PaymentMethodModal from '@/components/profile/PaymentMethodModal.vue'
@@ -16,48 +16,57 @@ import ManualPaymentModal from '@/components/profile/ManualPaymentModal.vue'
 import { usePaymentModalStore } from '@/stores/paymentModal'
 
 const route = useRoute()
+useKeyboardViewport()
+const { content, motion } = usePageMotion()
 const paymentModalStore = usePaymentModalStore()
 const recurringStore = useRecurringStore()
 const toast = useToastStore()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+// Includes modals teleported outside the app shell.
+watch(locale, value => { document.documentElement.lang = value }, { immediate: true })
 
 async function processRecurring() {
   if (route.path.startsWith('/admin')) return
   try {
-    await recurringStore.processDueItems((name) => {
+    const result = await recurringStore.processDueItems((name) => {
       toast.success(t('recurring.generatedToast', { name }), 4000)
     })
+    if (result.skipped.length) toast.warning(t('recurring.skippedToast',{ names:result.skipped.join(', ') }))
   } catch {
-    // ignore
+    toast.error(t('common.error'))
   }
 }
 
+let rollover: ReturnType<typeof setTimeout>
+function scheduleRollover() {
+  clearTimeout(rollover)
+  const tomorrow = new Date()
+  tomorrow.setHours(24,0,0,50)
+  rollover = setTimeout(() => {
+    if (document.visibilityState === 'visible') void processRecurring()
+    scheduleRollover()
+  },tomorrow.getTime()-Date.now())
+}
+
 function onVisibilityChange() {
+  scheduleRollover()
   if (document.visibilityState === 'visible') processRecurring()
 }
 
 onMounted(() => {
   processRecurring()
+  scheduleRollover()
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 onUnmounted(() => {
+  clearTimeout(rollover)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 
 // Hide header and nav for admin routes (but show admin nav on main admin pages)
 const isAdminRoute = computed(() => route.path.startsWith('/admin'))
-// Hide app header on routes that use their own page header (Dashboard, History, Profile, TransactionForm, Pocket Detail, Goal Detail)
-const usePageHeaderRoutes = ['dashboard', 'transactions', 'profile', 'split-history', 'split-history-detail', 'transaction-new', 'transaction-edit', 'pocket-detail', 'goal-detail', 'pockets', 'recurring']
-const hideAppHeader = computed(() => {
-  if (isAdminRoute.value) return true
-  const name = route.name as string
-  if (name && usePageHeaderRoutes.includes(name)) return true
-  if (/^\/pockets\/[^/]+$/.test(route.path)) return true
-  if (/^\/goals\/[^/]+$/.test(route.path)) return true
-  return false
-})
-const showAppHeader = computed(() => !hideAppHeader.value)
+const showAppHeader = computed(() => !isAdminRoute.value)
 const showAdminNav = computed(() => {
   const path = route.path
   return path.startsWith('/admin') && path !== '/admin/login' && path !== '/admin/access-denied'
@@ -65,9 +74,10 @@ const showAdminNav = computed(() => {
 </script>
 
 <template>
-  <div class="flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 transition-colors dark:bg-slate-900 dark:text-slate-100">
+  <div :lang="locale" :data-screen="route.name" class="app-shell flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 transition-colors dark:bg-slate-900 dark:text-slate-100">
+    <a href="#main-content" class="skip-link" @click.prevent="content?.focus()">{{ t('access.skip') }}</a>
     <AppHeader v-if="showAppHeader" class="shrink-0" />
-    <main class="min-h-0 flex-1 overflow-y-auto" :class="{ 'overflow-y-auto': !isAdminRoute }">
+    <main ref="content" id="main-content" tabindex="-1" :data-motion="isAdminRoute ? undefined : motion" class="min-h-0 flex-1 overflow-y-auto">
       <RouterView />
     </main>
 
@@ -76,8 +86,9 @@ const showAdminNav = computed(() => {
     <AdminBottomNav v-if="showAdminNav" />
 
     <!-- Chat Components - hidden on admin routes -->
-    <ChatButton v-if="!isAdminRoute" />
-    <ChatWindow v-if="!isAdminRoute" />
+    <Teleport to="body">
+      <ChatWindow v-if="!isAdminRoute" />
+    </Teleport>
 
     <!-- Toast Notifications -->
     <Toast />

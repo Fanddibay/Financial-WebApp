@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { scrollPageToTop } from '@/composables/usePageMotion'
+import { localDate } from '@/utils/localDate'
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { usePocketLimits } from '@/composables/usePocketLimits'
@@ -11,6 +13,11 @@ import { usePaymentModalStore } from '@/stores/paymentModal'
 import TransactionCard from '@/components/transactions/TransactionCard.vue'
 import ReceiptScanner from '@/components/transactions/ReceiptScanner.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import { Search, SlidersHorizontal, X, ArrowDownLeft, ArrowUpRight } from '@lucide/vue'
+import BottomSheet from '@/components/ui/BottomSheet.vue'
+import SegmentControl from '@/components/ui/SegmentControl.vue'
+import { cashflow, forPeriod } from '@/utils/ledgerRange'
+import { formatIDR } from '@/utils/currency'
 import BaseDatePicker from '@/components/ui/BaseDatePicker.vue'
 import ConfirmModal from '@/components/ui/ConfirmModal.vue'
 import AlertModal from '@/components/ui/AlertModal.vue'
@@ -19,7 +26,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { exportToXLSX, exportToPDF } from '@/utils/export'
 import type { TransactionFormData, TransactionType } from '@/types/transaction'
 import { getCategoryWithIcon } from '@/utils/categoryIcons'
-import { formatIDR } from '@/utils/currency'
+import { useEntrySave } from '@/composables/useEntrySave'
 import { useI18n } from 'vue-i18n'
 
 const { t, locale } = useI18n()
@@ -32,7 +39,6 @@ const {
   categories,
   fetchTransactions,
   deleteTransaction,
-  createTransaction,
 } = useTransactions()
 const pocketStore = usePocketStore()
 const goalStore = useGoalStore()
@@ -50,12 +56,13 @@ watch(() => paymentModalStore.closeAllModalsTrigger, () => {
 })
 const showDeleteConfirm = ref(false)
 const transactionToDelete = ref<string | null>(null)
+const deletingSplit = computed(() => transactions.value.find(tx => tx.id === transactionToDelete.value)?.referenceType === 'split')
 const showScrollToTop = ref(false)
 const showExportNoDataModal = ref(false)
 const showExportDropdown = ref(false)
 const exportDropdownRef = ref<HTMLElement | null>(null)
-const showInsufficientBalanceModal = ref(false)
-const insufficientBalanceMessage = ref('')
+const { saving, duplicateDialog, saveEntries, saveError } = useEntrySave()
+const scanError = ref('')
 
 const transactionMenuOpenId = ref<string | null>(null)
 provide('transactionMenuOpenId', transactionMenuOpenId)
@@ -66,6 +73,10 @@ provide('transactionMenuSetOpenId', (id: string | null) => {
 // Date filter state
 type DateFilterType = 'none' | 'today' | 'last7days' | 'last30days' | 'custom'
 const dateFilterType = ref<DateFilterType>('none')
+const showFilters = ref(false)
+const filterCount = computed(() =>
+  Number(!!filterCategory.value) + Number(!!filterPocketId.value) + Number(dateFilterType.value !== 'none'),
+)
 const customStartDate = ref('')
 const customEndDate = ref('')
 
@@ -78,110 +89,16 @@ const typeOptions = computed(() => [
 const categoryOptions = computed(() => {
   const baseOptions = [{ value: '', label: t('common.allCategories') }]
 
-  if (filterType.value === 'all') {
-    const categoryMap = new Map<string, 'income' | 'expense'>()
-    transactions.value
-      .filter((tx) => tx.type !== 'transfer' && tx.category)
-      .forEach((tx) => {
-        const type = tx.type as 'income' | 'expense'
-        if (!categoryMap.has(tx.category)) categoryMap.set(tx.category, type)
-      })
-
-    // Normalize categories - replace "Other" with "Lainnya" if exists
-    const normalizedCategories = Array.from(categoryMap.entries())
-      .filter(([cat]) => {
-        const lowerCat = cat.toLowerCase().trim()
-        // Skip if it's "Other" - will use "Lainnya" instead if it exists
-        return lowerCat !== 'other'
-      })
-      .map(([cat, type]) => {
-        // Normalize "Other" to "Lainnya" if needed (shouldn't happen after filter, but just in case)
-        const normalizedCat = cat.toLowerCase().trim() === 'other' ? 'Lainnya' : cat
-        return [normalizedCat, type] as [string, 'income' | 'expense']
-      })
-
-    return [
-      ...baseOptions,
-      ...normalizedCategories.map(([cat, type]) => ({
-        value: cat,
-        label: getCategoryWithIcon(cat, type)
-      })),
-    ]
-  } else if (filterType.value === 'income') {
-    const incomeCategories = new Set<string>()
-    transactions.value
-      .filter((t) => t.type === 'income')
-      .forEach((t) => {
-        // Normalize "Other" to "Lainnya"
-        const normalizedCat = t.category.toLowerCase().trim() === 'other' ? 'Lainnya' : t.category
-        incomeCategories.add(normalizedCat)
-      })
-    return [
-      ...baseOptions,
-      ...Array.from(incomeCategories).map((cat) => ({
-        value: cat,
-        label: getCategoryWithIcon(cat, 'income')
-      })),
-    ]
-  } else {
-    const expenseCategories = new Set<string>()
-    transactions.value
-      .filter((t) => t.type === 'expense')
-      .forEach((t) => {
-        const lowerCat = t.category.toLowerCase().trim()
-        // Exclude "Gaji" from expense categories
-        if (lowerCat === 'gaji' || lowerCat === 'salary') return
-        // Normalize "Other" to "Lainnya"
-        const normalizedCat = lowerCat === 'other' ? 'Lainnya' : t.category
-        expenseCategories.add(normalizedCat)
-      })
-    return [
-      ...baseOptions,
-      ...Array.from(expenseCategories).map((cat) => ({
-        value: cat,
-        label: getCategoryWithIcon(cat, 'expense')
-      })),
-    ]
+  const available = new Map<string, 'income' | 'expense'>()
+  for (const tx of transactions.value) {
+    if (tx.type === 'transfer' || !tx.category) continue
+    if (filterType.value !== 'all' && tx.type !== filterType.value) continue
+    if (!available.has(tx.category)) available.set(tx.category,tx.type)
   }
+  return [...baseOptions,...Array.from(available, ([value,type])=>({
+    value, label:getCategoryWithIcon(value,type),
+  }))]
 })
-
-// Date range helpers
-function getDateRange(type: DateFilterType): { start: Date; end: Date } | null {
-  const today = new Date()
-  today.setHours(23, 59, 59, 999) // End of today
-
-  switch (type) {
-    case 'today': {
-      const start = new Date(today)
-      start.setHours(0, 0, 0, 0)
-      return { start, end: today }
-    }
-    case 'last7days': {
-      const start = new Date(today)
-      start.setDate(start.getDate() - 6)
-      start.setHours(0, 0, 0, 0)
-      return { start, end: today }
-    }
-    case 'last30days': {
-      const start = new Date(today)
-      start.setDate(start.getDate() - 29)
-      start.setHours(0, 0, 0, 0)
-      return { start, end: today }
-    }
-    case 'custom': {
-      if (customStartDate.value && customEndDate.value) {
-        const start = new Date(customStartDate.value)
-        start.setHours(0, 0, 0, 0)
-        const end = new Date(customEndDate.value)
-        end.setHours(23, 59, 59, 999)
-        return { start, end }
-      }
-      return null
-    }
-    default:
-      return null
-  }
-}
 
 const filteredTransactions = computed(() => {
   let result = [...transactions.value]
@@ -201,27 +118,25 @@ const filteredTransactions = computed(() => {
       result = result.filter((t) => t.goalId === gid || t.transferToGoalId === gid)
     } else {
       result = result.filter((t) => {
-        if (t.type === 'income' && t.goalId) return false
-        if (t.type === 'transfer' && t.transferToGoalId && t.pocketId === raw) return false
+        if (t.goalOnly || t.type === 'income' && t.goalId) return false
         return t.pocketId === raw || t.transferToPocketId === raw
       })
     }
   }
 
-  // Filter by date range
-  if (dateFilterType.value !== 'none') {
-    const dateRange = getDateRange(dateFilterType.value)
-    if (dateRange) {
-      result = result.filter((t) => {
-        const transactionDate = new Date(t.date)
-        return transactionDate >= dateRange.start && transactionDate <= dateRange.end
-      })
-    }
+  if (dateFilterType.value !== 'custom') {
+    result = forPeriod(result, dateFilterType.value)
+  } else {
+    result = result.filter(row => {
+      const date = row.date.slice(0,10)
+      return (!customStartDate.value || date >= customStartDate.value) &&
+        (!customEndDate.value || date <= customEndDate.value)
+    })
   }
 
   // Filter by search query
   if (searchQuery.value.trim()) {
-    const query = searchQuery.value.toLowerCase()
+    const query = searchQuery.value.trim().toLowerCase()
     result = result.filter(
       (t) =>
         t.description.toLowerCase().includes(query) ||
@@ -229,12 +144,7 @@ const filteredTransactions = computed(() => {
     )
   }
 
-  // Sort by createdAt (waktu input) - yang paling baru di input di atas
-  return result.sort((a, b) => {
-    const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0
-    const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0
-    return timeB - timeA // Descending: newest first
-  })
+  return result.sort((a,b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''))
 })
 
 const walletFilterOptions = computed(() => {
@@ -248,20 +158,7 @@ const walletFilterOptions = computed(() => {
   return [...base, ...pocketList, ...goalList]
 })
 
-const filteredSummary = computed(() => {
-  const list = filteredTransactions.value.filter((t) => t.type !== 'transfer')
-  const income = list.filter((t) => t.type === 'income')
-  const expenses = list.filter((t) => t.type === 'expense')
-  return {
-    totalIncome: income.reduce((s, t) => s + t.amount, 0),
-    totalExpenses: expenses.reduce((s, t) => s + t.amount, 0),
-    balance: income.reduce((s, t) => s + t.amount, 0) - expenses.reduce((s, t) => s + t.amount, 0),
-    incomeCount: income.length,
-    expenseCount: expenses.length,
-  }
-})
-
-
+const filteredSummary = computed(() => cashflow(filteredTransactions.value))
 
 const hasActiveFilters = computed(
   () =>
@@ -274,6 +171,8 @@ const hasActiveFilters = computed(
 
 function clearFilters() {
   searchQuery.value = ''
+  customStartDate.value = ''
+  customEndDate.value = ''
   filterCategory.value = ''
   filterType.value = 'all'
   filterPocketId.value = ''
@@ -298,15 +197,12 @@ const dateFilterOptions = computed(() => [
 ])
 
 /** Group transactions by date: today, yesterday, then formatted date (e.g. 10 JAN 2026) */
+const pageSize = 50
+const visibleCount = ref(pageSize)
+watch([filterType, filterCategory, filterPocketId, searchQuery, dateFilterType, customStartDate, customEndDate],
+  () => { visibleCount.value = pageSize })
 const groupedByDate = computed(() => {
-  const list = [...filteredTransactions.value].sort((a, b) => {
-    const dateA = new Date(a.date).getTime()
-    const dateB = new Date(b.date).getTime()
-    if (dateB !== dateA) return dateB - dateA
-    const createdA = a.createdAt ? new Date(a.createdAt).getTime() : 0
-    const createdB = b.createdAt ? new Date(b.createdAt).getTime() : 0
-    return createdB - createdA
-  })
+  const list = filteredTransactions.value.slice(0,visibleCount.value)
   const today = new Date()
   today.setHours(0, 0, 0, 0)
   const todayEnd = new Date(today)
@@ -322,7 +218,7 @@ const groupedByDate = computed(() => {
   let currentLabel = ''
   let currentItems: typeof list = []
   for (const tx of list) {
-    const d = new Date(tx.date)
+    const d = new Date(tx.date.slice(0,10) + "T00:00:00")
     const time = d.getTime()
     let key: string
     let label: string
@@ -333,7 +229,7 @@ const groupedByDate = computed(() => {
       key = 'yesterday'
       label = t('transactions.yesterdaySection')
     } else {
-      key = d.toISOString().slice(0, 10)
+      key = localDate(d)
       label = d.toLocaleDateString(dateLocale, { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase()
     }
     if (key !== currentKey) {
@@ -393,7 +289,7 @@ function handleExportXLSX() {
     showExportNoDataModal.value = true
     return
   }
-  const filename = `transactions-${new Date().toISOString().split('T')[0]}.xlsx`
+  const filename = `transactions-${localDate()}.xlsx`
   exportToXLSX(filteredTransactions.value, filename)
 }
 
@@ -402,60 +298,28 @@ function handleExportPDF() {
     showExportNoDataModal.value = true
     return
   }
-  const filename = `transactions-${new Date().toISOString().split('T')[0]}.pdf`
+  const filename = `transactions-${localDate()}.pdf`
   exportToPDF(filteredTransactions.value, filteredSummary.value, filename)
 }
 
-async function handleScanComplete(data: TransactionFormData) {
+async function handleScanComplete(data: TransactionFormData | TransactionFormData[]) {
+  if (!showScanner.value || saving.value) return
   try {
-    await createTransaction(data)
-    fetchTransactions()
-  } catch (error: unknown) {
-    const err = error as Error & { currentBalance?: number; amount?: number }
-    if (err.message === 'INSUFFICIENT_POCKET_BALANCE' && err.currentBalance != null && err.amount != null) {
-      insufficientBalanceMessage.value = t('pocket.insufficientBalanceMessage', {
-        balance: formatIDR(err.currentBalance),
-        amount: formatIDR(err.amount),
-      })
-      showInsufficientBalanceModal.value = true
-    } else {
-      console.error('Error creating transaction:', error)
-    }
-  }
-}
-
-async function handleScanCompleteMultiple(data: TransactionFormData[]) {
-  try {
-    for (const transaction of data) {
-      await createTransaction(transaction)
-    }
-    fetchTransactions()
-  } catch (error: unknown) {
-    const err = error as Error & { currentBalance?: number; amount?: number }
-    if (err.message === 'INSUFFICIENT_POCKET_BALANCE' && err.currentBalance != null && err.amount != null) {
-      insufficientBalanceMessage.value = t('pocket.insufficientBalanceMessage', {
-        balance: formatIDR(err.currentBalance),
-        amount: formatIDR(err.amount),
-      })
-      showInsufficientBalanceModal.value = true
-    } else {
-      console.error('Error creating transactions:', error)
-    }
+    if (!await saveEntries(Array.isArray(data) ? data : [data])) return
+    tokenStore.recordReceiptScan()
+    showScanner.value = false
+  } catch (error) {
+    scanError.value = saveError(error)
   }
 }
 
 function handleScroll(e: Event) {
   const target = e.target as HTMLElement
+  if (visibleCount.value < filteredTransactions.value.length && target.scrollHeight - target.scrollTop - target.clientHeight < 600) {
+    visibleCount.value += pageSize
+  }
   const scrollThreshold = window.innerHeight * 0.8 // Show sooner
   showScrollToTop.value = target.scrollTop > scrollThreshold
-}
-
-function scrollToTop() {
-  const main = document.querySelector('main')
-  main?.scrollTo({
-    top: 0,
-    behavior: 'smooth',
-  })
 }
 
 function closeExportDropdown(e?: MouseEvent) {
@@ -467,6 +331,11 @@ onMounted(() => {
   pocketStore.fetchPockets()
   goalStore.fetchGoals()
   fetchTransactions()
+  const { period, type } = route.query
+  const category = window.history.state?.category
+  if (period === 'last7days' || period === 'last30days' || period === 'today') dateFilterType.value = period
+  if (type === 'income' || type === 'expense') filterType.value = type
+  if (typeof category === 'string') filterCategory.value = category
   const q = route.query.pocketId
   if (q && typeof q === 'string') {
     const active = getActivePockets(pocketStore.pockets, tokenStore.isLicenseActive)
@@ -478,7 +347,6 @@ onMounted(() => {
   if (goalQ && typeof goalQ === 'string' && goalStore.getGoalById(goalQ)) {
     filterPocketId.value = `goal:${goalQ}`
   }
-  window.addEventListener('scroll', handleScroll)
   const main = document.querySelector('main')
   main?.addEventListener('scroll', handleScroll)
   document.addEventListener('click', closeExportDropdown)
@@ -493,7 +361,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[430px] space-y-5 px-4 pb-32 pt-24">
+  <div class="fp-page space-y-4">
     <PageHeader :title="t('transactions.title')" :subtitle="t('transactions.subtitle')">
       <template #right>
         <div ref="exportDropdownRef" class="relative">
@@ -530,84 +398,66 @@ onUnmounted(() => {
       </template>
     </PageHeader>
 
-    <!-- Search -->
-    <div class="relative">
-      <font-awesome-icon :icon="['fas', 'search']"
-        class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-      <input v-model="searchQuery" type="text" :placeholder="t('transactions.searchPlaceholder')"
-        class="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500" />
+    <div class="flex items-center gap-2">
+      <div class="relative min-w-0 flex-1">
+        <Search class="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--muted)]" :size="18" />
+        <input v-model="searchQuery" type="search" :aria-label="t('common.search')" :placeholder="t('transactions.searchPlaceholder')"
+          class="min-h-12 w-full rounded-full border-[var(--line)] bg-[var(--paper)] pl-11 pr-4 text-[var(--ink)]" />
+      </div>
+      <button type="button" class="filter-trigger" :class="{active:filterCount}" @click="showFilters = true" aria-haspopup="dialog">
+        <SlidersHorizontal :size="18"/> {{ t('mobile.filters') }} <span v-if="filterCount">{{ filterCount }}</span>
+      </button>
     </div>
-
-    <!-- Filter row: Waktu, Tipe transaksi, Dompet, Kategori (scroll x) -->
-    <div class="-mx-4 overflow-x-auto px-4 pb-1">
-      <div class="flex gap-2" style="min-width: max-content;">
-        <!-- Waktu -->
-        <div class="relative shrink-0 w-[130px]">
-          <font-awesome-icon :icon="['fas', 'calendar-days']"
-            class="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 pointer-events-none" />
-          <select v-model="dateFilterType"
-            class="w-full appearance-none rounded-xl border border-slate-200 bg-white py-2.5 pl-8 pr-7 text-sm text-slate-700 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300">
-            <option v-for="opt in dateFilterOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-          <font-awesome-icon :icon="['fas', 'chevron-down']"
-            class="absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400 pointer-events-none" />
+    <SegmentControl :options="typeOptions" v-model="filterType" :label="t('transaction.type')" />
+    <div class="history-totals" aria-live="polite" v-if="filteredTransactions.length">
+      <span><b class="sr-only">{{ t('transaction.incomeLabel') }}</b><ArrowDownLeft :size="16"/>{{ formatIDR(filteredSummary.totalIncome) }}</span>
+      <span><b class="sr-only">{{ t('transaction.expenseLabel') }}</b><ArrowUpRight :size="16"/>{{ formatIDR(filteredSummary.totalExpenses) }}</span>
+    </div>
+    <div v-if="hasActiveFilters" class="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <span>{{ t('mobile.entries', {count:filteredTransactions.length}) }}</span>
+      <button class="flex min-h-11 items-center gap-1 font-semibold text-[var(--coffee)]" @click="clearFilters">
+        <X :size="15" />{{ t('transactions.clearAllFilters') }}
+      </button>
+    </div>
+    <BottomSheet :is-open="showFilters" :title="t('mobile.filters')" @close="showFilters = false">
+      <div class="history-filters space-y-4">
+        <fieldset>
+          <legend class="mb-2 text-sm font-semibold">{{ t('transaction.date') }}</legend>
+          <div class="touch-choice flex-wrap">
+            <button v-for="opt in dateFilterOptions" :key="opt.value"
+              type="button" :aria-pressed="dateFilterType === opt.value" @click="dateFilterType = opt.value as DateFilterType">
+              {{ opt.label }}
+            </button>
+          </div>
+        </fieldset>
+        <div v-if="dateFilterType === 'custom'" class="grid gap-3">
+          <BaseDatePicker v-model="customStartDate" :label="t('transactions.startDate')" :max-date="customEndDate || undefined" />
+          <BaseDatePicker v-model="customEndDate" :label="t('transactions.endDate')" :min-date="customStartDate || undefined" />
         </div>
-        <!-- Tipe transaksi -->
-        <div class="relative shrink-0 w-[130px]">
-          <font-awesome-icon :icon="['fas', 'arrow-right-arrow-left']"
-            class="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 pointer-events-none" />
-          <select v-model="filterType"
-            class="w-full appearance-none rounded-xl border border-slate-200 bg-white py-2.5 pl-8 pr-7 text-sm text-slate-700 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300">
-            <option v-for="opt in typeOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-          <font-awesome-icon :icon="['fas', 'chevron-down']"
-            class="absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400 pointer-events-none" />
-        </div>
-        <!-- Dompet -->
-        <div class="relative shrink-0 w-[130px]">
-          <font-awesome-icon :icon="['fas', 'wallet']"
-            class="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 pointer-events-none" />
-          <select v-model="filterPocketId"
-            class="w-full appearance-none rounded-xl border border-slate-200 bg-white py-2.5 pl-8 pr-7 text-sm text-slate-700 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300">
+        <label class="block text-sm font-semibold">{{ t('pocket.title') }}
+          <select v-model="filterPocketId" class="mt-2 w-full rounded-2xl border-[var(--line)] bg-[var(--subtle)]">
             <option v-for="opt in walletFilterOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
-          <font-awesome-icon :icon="['fas', 'chevron-down']"
-            class="absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400 pointer-events-none" />
-        </div>
-        <!-- Kategori -->
-        <div class="relative shrink-0 w-[140px]">
-          <font-awesome-icon :icon="['fas', 'layer-group']"
-            class="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 pointer-events-none" />
-          <select v-model="filterCategory"
-            class="w-full appearance-none rounded-xl border border-slate-200 bg-white py-2.5 pl-8 pr-7 text-sm text-slate-700 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300">
-            <option v-for="opt in categoryOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-          <font-awesome-icon :icon="['fas', 'chevron-down']"
-            class="absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400 pointer-events-none" />
-        </div>
+        </label>
+        <fieldset>
+          <legend class="mb-2 text-sm font-semibold">{{ t('transaction.categoryLabel') }}</legend>
+          <div class="touch-choice flex-wrap">
+            <button v-for="opt in categoryOptions" :key="opt.value"
+              type="button" :aria-pressed="filterCategory === opt.value" @click="filterCategory = opt.value">{{ opt.label }}</button>
+          </div>
+        </fieldset>
       </div>
-    </div>
-
-    <!-- Custom date range (when "Custom Range" selected) -->
-    <Transition enter-active-class="transition-all duration-200 ease-out" enter-from-class="opacity-0 max-h-0"
-      enter-to-class="opacity-100 max-h-[200px]" leave-active-class="transition-all duration-200 ease-in"
-      leave-from-class="opacity-100 max-h-[200px]" leave-to-class="opacity-0 max-h-0">
-      <div v-if="dateFilterType === 'custom'"
-        class="overflow-hidden rounded-xl border border-slate-200 bg-white p-3 space-y-3 dark:border-slate-600 dark:bg-slate-800">
-        <BaseDatePicker v-model="customStartDate" :label="t('transactions.startDate')"
-          :max-date="customEndDate || undefined" />
-        <BaseDatePicker v-model="customEndDate" :label="t('transactions.endDate')"
-          :min-date="customStartDate || undefined" />
-      </div>
-    </Transition>
+      <template #footer>
+        <div class="flex gap-2">
+          <BaseButton variant="secondary" @click="clearFilters">{{ t('mobile.reset') }}</BaseButton>
+          <BaseButton class="flex-1" @click="showFilters = false">{{ t('mobile.apply',{count:filteredTransactions.length}) }}</BaseButton>
+        </div>
+      </template>
+    </BottomSheet>
 
     <div v-if="filteredTransactions.length === 0"
-      class="flex flex-col items-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 py-12 px-6 text-center dark:border-slate-700 dark:bg-slate-800/30">
-      <span
-        class="mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-brand/10 text-4xl text-brand dark:bg-brand/20"
-        aria-hidden="true">
-        <font-awesome-icon :icon="['fas', 'receipt']" class="h-10 w-10" />
-      </span>
+      class="flex flex-col items-center card py-12 text-center">
+      <span class="empty-receipt" aria-hidden="true"></span>
       <h2 class="text-xl font-semibold text-slate-900 dark:text-slate-100">
         {{
           searchQuery || filterCategory || filterType !== 'all' || filterPocketId || dateFilterType !== 'none'
@@ -633,27 +483,27 @@ onUnmounted(() => {
         <h2 class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
           {{ group.sectionLabel }}
         </h2>
-        <div class="space-y-2">
-          <TransactionCard v-for="transaction in group.items" :key="transaction.id" :transaction="transaction"
+        <div class="card history-list">
+          <TransactionCard flat v-for="transaction in group.items" :key="transaction.id" :transaction="transaction"
             :context-pocket-id="filterPocketId || undefined" @edit="handleEdit" @delete="handleDelete" />
         </div>
       </section>
     </div>
 
-    <ReceiptScanner :is-open="showScanner" :categories="categories" @close="showScanner = false"
-      @scan-complete="handleScanComplete" @scan-complete-multiple="handleScanCompleteMultiple" />
+    <ReceiptScanner :is-open="showScanner" :saving="saving" :categories="categories" @close="showScanner = false"
+      @scan-complete="handleScanComplete" @scan-complete-multiple="handleScanComplete" />
 
     <!-- Export no-data alert -->
     <AlertModal :is-open="showExportNoDataModal" :title="t('transactions.exportNoDataTitle')"
       :message="t('transactions.exportNoDataMessage')" variant="info" @close="showExportNoDataModal = false" />
 
-    <!-- Insufficient pocket balance warning -->
-    <AlertModal :is-open="showInsufficientBalanceModal" :title="t('pocket.insufficientBalanceTitle')"
-      :message="insufficientBalanceMessage" variant="warning" @close="showInsufficientBalanceModal = false" />
+    <ConfirmModal v-bind="duplicateDialog" />
+    <AlertModal :is-open="!!scanError" :title="t('transaction.saveFailed')" :message="scanError"
+      variant="warning" @close="scanError = ''" />
 
     <!-- Delete Confirmation Modal -->
     <ConfirmModal :is-open="showDeleteConfirm" :title="t('transactions.deleteTransaction')"
-      :message="t('transactions.deleteTransactionConfirm')" :confirm-text="t('common.delete')"
+      :message="t(deletingSplit ? 'transactions.deleteLinkedSplit' : 'transactions.deleteTransactionConfirm')" :confirm-text="t('common.delete')"
       :cancel-text="t('common.cancel')" variant="danger" :icon="['fas', 'trash']" @confirm="confirmDelete"
       @close="showDeleteConfirm = false" />
 
@@ -662,11 +512,27 @@ onUnmounted(() => {
       enter-from-class="opacity-0 scale-90 translate-y-4" enter-to-class="opacity-100 scale-100 translate-y-0"
       leave-active-class="transition-all duration-200 ease-in" leave-from-class="opacity-100 scale-100 translate-y-0"
       leave-to-class="opacity-0 scale-90 translate-y-4">
-      <button v-if="showScrollToTop" type="button" @click="scrollToTop"
-        class="fixed bottom-48 right-4 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-brand text-white shadow-lg transition hover:bg-brand/90 hover:shadow-xl focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2 dark:focus:ring-offset-slate-800"
+      <button v-if="showScrollToTop" type="button" @click="scrollPageToTop"
+        class="fixed bottom-[calc(6rem+var(--safe-bottom))] right-[var(--page-edge)] min-[1051px]:bottom-10 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-brand text-white shadow-lg transition hover:bg-brand/90 hover:shadow-xl focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2 dark:focus:ring-offset-slate-800"
         title="Scroll to top">
         <font-awesome-icon :icon="['fas', 'arrow-up']" class="h-5 w-5" />
       </button>
     </Transition>
   </div>
 </template>
+
+<style scoped>
+.filter-trigger, .history-totals, .history-totals span {
+  display:flex;align-items:center;justify-content:center;gap:7px;
+}
+.filter-trigger { border:1px solid var(--line); background:var(--paper); border-radius:24px; min-height:48px; padding-inline:14px; font-size:14px; font-weight:600 }
+.filter-trigger.active {color:var(--paper);background:var(--ink)}
+.history-filters .touch-choice > button { flex:1 0 30%; min-width:min(100px,100%); max-width:100%; padding-inline:9px }
+.history-totals {
+  padding:13px 6px; background:color-mix(in srgb, var(--latte) 28%,var(--paper));
+  border-radius:16px; color:var(--coffee); font-variant-numeric:tabular-nums;
+}
+.history-totals span {min-width:0;flex:1;font-size:clamp(12px,3.5vw,15px);font-weight:680;overflow-wrap:anywhere}
+.history-totals span+span {border-left:1px solid var(--line)}
+.history-list {padding:0 clamp(12px,3.4vw,18px);border-radius:20px}
+</style>

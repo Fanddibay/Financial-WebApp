@@ -20,7 +20,7 @@ export function useTransactions() {
   // Transaction operations
   const fetchTransactions = () => store.fetchTransactions()
   const createTransaction = (data: TransactionFormData) => store.createTransaction(data)
-  const updateTransaction = (id: string, data: Partial<TransactionFormData>) => store.updateTransaction(id, data)
+  const updateTransaction = store.updateTransaction
   const deleteTransaction = (id: string) => store.deleteTransaction(id)
   const getTransactionById = (id: string) => store.getTransactionById(id)
 
@@ -68,12 +68,8 @@ export function useTransactions() {
   })
 
   // Helper function to get transactions by category with type filter
-  const getTransactionsByCategory = (type: 'all' | 'income' | 'expense') => {
-    const filtered = type === 'all'
-      ? transactions.value
-      : type === 'income'
-      ? incomeTransactions.value
-      : expenseTransactions.value
+  const getTransactionsByCategory = (type: 'all' | 'income' | 'expense', rows = transactions.value) => {
+    const filtered = type === 'all' ? rows : rows.filter(row => row.type === type)
 
     const grouped = new Map<string, { total: number; count: number }>()
 
@@ -92,16 +88,14 @@ export function useTransactions() {
   }
 
   // Helper function to group transactions by date (daily)
-  const getTransactionsByDate = (type: 'income' | 'expense') => {
-    const filtered = type === 'income'
-      ? incomeTransactions.value
-      : expenseTransactions.value
+  const getTransactionsByDate = (type: 'income' | 'expense', rows = transactions.value) => {
+    const filtered = rows.filter(row => row.type === type)
 
     const grouped = new Map<string, { total: number; count: number }>()
 
     filtered.forEach((t) => {
       // Extract date part (YYYY-MM-DD) from ISO string
-      const dateKey = t.date.split('T')[0]
+      const dateKey = t.date.slice(0, 10)
       const existing = grouped.get(dateKey) || { total: 0, count: 0 }
       grouped.set(dateKey, {
         total: existing.total + t.amount,
@@ -143,6 +137,7 @@ export function useTransactions() {
     // Methods
     fetchTransactions,
     createTransaction,
+    createBatch: store.createBatch,
     updateTransaction,
     deleteTransaction,
     getTransactionById,

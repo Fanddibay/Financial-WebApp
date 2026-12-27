@@ -12,114 +12,39 @@ export default defineConfig({
     vueDevTools(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'favicon.svg', 'logo-app.svg', 'logo-app.png'],
+      includeAssets: ['fanplanner.svg', 'fanplanner-*.png'],
       manifest: {
         name: 'Fanplanner',
         short_name: 'Fanplanner',
-        description: 'Track your income and expenses',
-        theme_color: '#42b883',
-        background_color: '#ffffff',
+        lang: 'id',
+        description: 'Catat transaksi, kelola kantong, dan pantau target tabungan.',
+        theme_color: '#f8f7f5',
+        background_color: '#f8f7f5',
         display: 'standalone',
         start_url: '/',
         scope: '/',
         icons: [
-          {
-            src: 'logo-app.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'any',
-          },
-          {
-            src: 'logo-app.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'maskable',
-          },
-          {
-            src: 'logo-app.png',
-            sizes: '192x192',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: 'logo-app.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: 'logo-app.png',
-            sizes: '192x192',
-            type: 'image/png',
-            purpose: 'maskable',
-          },
-          {
-            src: 'logo-app.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'maskable',
-          },
+          { src: 'fanplanner.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: 'fanplanner-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+          { src: 'fanplanner-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
         ],
       },
       workbox: {
-        // Essential app shell assets only
-        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
-        // Explicitly ignore tesseract directory from precaching scan to avoid build errors
-        globIgnores: [
-          'tesseract/**/*',
-          '**/vue-vendor*.js',
-          '**/fontawesome*.js',
-          '**/index*.js'
+        importScripts: ["/notification-events.js"],
+        // Precache the entry and its dependencies for the first offline restart.
+        globPatterns: [
+          'assets/**/*.{js,css,png,svg,woff2}',
+          'index.html',
+          'registerSW.js',
         ],
+        cleanupOutdatedCaches: true,
         // Don't modify files during caching
         dontCacheBustURLsMatching: /\.\w{8}\./,
         runtimeCaching: [
-          // Cache vendor files with NetworkFirst to avoid parsing issues
-          {
-            urlPattern: /vue-vendor.*\.js$/i,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'vue-vendor-cache',
-              expiration: {
-                maxEntries: 1,
-                maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-          {
-            urlPattern: /fontawesome.*\.js$/i,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'fontawesome-cache',
-              expiration: {
-                maxEntries: 1,
-                maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'google-fonts-cache',
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365, // 1 year
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
           // Dedicated cache for local Tesseract engine files (runtime caching instead of precaching)
           {
-            urlPattern: /^\/tesseract\/.*/i,
+            urlPattern: ({ sameOrigin, url }) =>
+              sameOrigin && url.pathname.startsWith('/tesseract/'),
             handler: 'CacheFirst',
             options: {
               cacheName: 'tesseract-engine-cache',
@@ -132,44 +57,13 @@ export default defineConfig({
               },
             },
           },
-          // Cache Tesseract.js worker files from CDN
-          {
-            urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/.*tesseract.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'tesseract-cdn-cache',
-              expiration: {
-                maxEntries: 50,
-                maxAgeSeconds: 60 * 60 * 24 * 30, // 30 days
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-          // Cache all other CDN assets
-          {
-            urlPattern: /^https:\/\/.*\.(js|wasm|traineddata)$/i,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'cdn-cache',
-              expiration: {
-                maxEntries: 100,
-                maxAgeSeconds: 60 * 60 * 24 * 7,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-              networkTimeoutSeconds: 10,
-            },
-          },
         ],
       },
     }),
   ],
   resolve: {
     alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url))
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
   server: {
@@ -187,24 +81,13 @@ export default defineConfig({
     // Use esbuild with safer options to avoid "Not allowed nest placeholder" errors
     minify: 'esbuild',
     target: 'esnext',
-    // Disable chunk size warnings that might cause issues
-    chunkSizeWarningLimit: 1000,
     rollupOptions: {
       output: {
         manualChunks: (id) => {
-          // Exclude tesseract.js from manual chunks to avoid bundling issues
-          if (id.includes('tesseract')) {
-            return null
-          }
-          if (id.includes('node_modules')) {
-            if (id.includes('vue') || id.includes('vue-router') || id.includes('pinia')) {
-              return 'vue-vendor'
-            }
-            if (id.includes('@fortawesome')) {
-              return 'fontawesome'
-            }
-          }
-          return null
+          const pkg = id.split('/node_modules/').pop()
+          if (!pkg || pkg === id) return
+          if (/^(vue|@vue|vue-router|pinia|vue-i18n|@intlify)\//.test(pkg)) return 'vue-vendor'
+          if (pkg.startsWith('@fortawesome/')) return 'fontawesome'
         },
         // Use safer output format to avoid nested placeholder issues
         format: 'es',

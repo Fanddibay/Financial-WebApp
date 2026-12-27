@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localDate } from '@/utils/localDate'
 import { computed, onMounted, ref } from 'vue'
 import { useTransactions } from '@/composables/useTransactions'
 import SummaryCard from '@/components/transactions/SummaryCard.vue'
@@ -6,29 +7,46 @@ import CategoryBreakdownChart from '@/components/charts/CategoryBreakdownChart.v
 import IncomeExpenseComparisonChart from '@/components/charts/IncomeExpenseComparisonChart.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import BaseSelect from '@/components/ui/BaseSelect.vue'
+import SegmentControl from '@/components/ui/SegmentControl.vue'
+import { useRouter } from 'vue-router'
+import { forPeriod, cashflow, type Period } from '@/utils/ledgerRange'
+import { formatIDR } from '@/utils/currency'
+import { ChevronRight } from '@lucide/vue'
 import PageHeader from '@/components/layout/PageHeader.vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { exportSummaryToPDF } from '@/utils/export'
 import { useI18n } from 'vue-i18n'
 
-const { t } = useI18n()
+const { t,locale } = useI18n()
 
 type FilterType = 'all' | 'income' | 'expense'
 type ChartType = 'bar' | 'line' | 'doughnut'
 
-const { summary, fetchTransactions, getTransactionsByCategory, getTransactionsByDate } = useTransactions()
+const { transactions, fetchTransactions, getTransactionsByCategory, getTransactionsByDate } = useTransactions()
+
+const router = useRouter()
+const period = ref<Period>('none')
+const periodOptions = computed(() => [
+  {value:'none',label:t('common.all')},
+  {value:'last7days',label:t('mobile.week')},
+  {value:'last30days',label:t('mobile.month')},
+])
+const rows = computed(() => forPeriod(transactions.value,period.value))
+const summary = computed(() => cashflow(rows.value))
+function openHistory(category?: string) {
+  router.push({path:'/transactions',query:{period:period.value,type:filterType.value},state:{category:category ?? null}})
+}
 
 const filterType = ref<FilterType>('all')
 const chartType = ref<ChartType>('bar')
 
 const filteredTransactionsByCategory = computed(() => {
-  return getTransactionsByCategory(filterType.value)
+  return getTransactionsByCategory(filterType.value,rows.value)
 })
 
 // Data for comparison chart (when filter is 'all')
-const incomeByDate = computed(() => getTransactionsByDate('income'))
-const expenseByDate = computed(() => getTransactionsByDate('expense'))
+const incomeByDate = computed(() => getTransactionsByDate('income',rows.value))
+const expenseByDate = computed(() => getTransactionsByDate('expense',rows.value))
 
 // Check if we have data to show
 const hasData = computed(() => {
@@ -43,8 +61,8 @@ onMounted(() => {
 })
 
 function handleExportSummary() {
-  const filename = `financial-summary-${new Date().toISOString().split('T')[0]}.pdf`
-  exportSummaryToPDF(summary.value, filename)
+  const filename = `financial-summary-${period.value}-${localDate()}.pdf`
+  exportSummaryToPDF(summary.value, filename, periodOptions.value.find(item => item.value === period.value)?.label, locale.value)
 }
 
 const filterOptions = computed(() => [
@@ -61,44 +79,31 @@ const chartTypeOptions = computed(() => [
 </script>
 
 <template>
-  <div class="mx-auto max-w-[430px] space-y-6 px-4 pb-28 pt-24">
+  <div class="fp-page space-y-4">
     <PageHeader :title="t('dashboard.title')" :subtitle="t('dashboard.subtitle')">
       <template #right>
         <BaseButton variant="secondary" size="sm" @click="handleExportSummary">
           {{ t('dashboard.export') }}
-          <font-awesome-icon :icon="['fas', 'file-pdf']" class="mr-2" />
+          <font-awesome-icon :icon="['fas', 'file-pdf']" class="ml-2" />
 
         </BaseButton>
       </template>
     </PageHeader>
 
+    <SegmentControl :options="periodOptions" :label="t('mobile.range')" v-model="period" />
     <SummaryCard :summary="summary" />
 
     <BaseCard>
       <template #header>
-        <div class="sm:items-center sm:justify-between">
-          <h2 class="text-lg font-semibold mb-4 text-slate-900 dark:text-slate-100">
-            {{ filterType === 'all' ? t('dashboard.comparisonTitle') : t('dashboard.categoryBreakdownTitle') }}
-          </h2>
-          <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <!-- Filter Dropdown with label -->
-            <div class="w-full">
-              <label class="block mb-1 text-xs font-medium text-slate-700 dark:text-slate-300" for="filterTypeSelect">
-                {{ t('dashboard.selectTransactionType') }}
-              </label>
-              <BaseSelect id="filterTypeSelect" v-model="filterType" :options="filterOptions" />
-            </div>
-            <!-- Chart Type Dropdown with label (only show when not 'all') -->
-            <div v-if="filterType !== 'all'" class="w-full">
-              <label class="block mb-1 text-xs font-medium text-slate-700 dark:text-slate-300" for="chartTypeSelect">
-                {{ t('dashboard.chartType') }}
-              </label>
-              <BaseSelect id="chartTypeSelect" v-model="chartType" :options="chartTypeOptions" />
-            </div>
-          </div>
+        <h2 class="mb-3 text-lg font-bold">
+          {{ filterType === 'all' ? t('dashboard.comparisonTitle') : t('dashboard.categoryBreakdownTitle') }}
+        </h2>
+        <SegmentControl v-model="filterType" :options="filterOptions" :label="t('dashboard.selectTransactionType')" />
+        <div v-if="filterType !== 'all'" role="group" :aria-label="t('dashboard.chartType')" class="touch-choice mt-3">
+          <button v-for="option in chartTypeOptions" :key="option.value" type="button"
+            :aria-pressed="chartType === option.value" @click="chartType = option.value as ChartType">{{ option.label }}</button>
         </div>
       </template>
-
       <!-- Show chart if has data -->
       <template v-if="hasData">
         <!-- Comparison Chart (when filter is 'all') -->
@@ -107,18 +112,27 @@ const chartTypeOptions = computed(() => [
         <!-- Regular Category Chart (when filter is 'income' or 'expense') -->
         <CategoryBreakdownChart v-else :transactions-by-category="filteredTransactionsByCategory"
           :chart-type="chartType" />
+        <div v-if="filterType !== 'all'" class="mt-3 divide-y divide-[var(--line)]">
+          <button v-for="item in filteredTransactionsByCategory" :key="item.category"
+            type="button" class="flex min-h-12 w-full items-center gap-2 py-2 text-left text-sm [overflow-wrap:anywhere]"
+            @click="openHistory(item.category)">
+            <span class="min-w-0 flex-1">{{ item.category }}</span>
+            <strong class="max-w-[54%] text-right tabular-nums">{{ formatIDR(item.total) }}</strong>
+            <ChevronRight :size="16"/>
+          </button>
+        </div>
+        <BaseButton v-else variant="secondary" class="mt-3 w-full" @click="openHistory()">{{ t('mobile.linked') }} <ChevronRight :size="18"/></BaseButton>
       </template>
 
       <!-- Show empty state if no data -->
       <template v-else>
         <div class="py-12 text-center text-slate-500 dark:text-slate-400">
           <p>{{ t('dashboard.noTransactions') }}</p>
-          <router-link to="/transactions/new" class="mt-4 inline-block">
-            <BaseButton>
-              <font-awesome-icon :icon="['fas', 'plus']" class="mr-2" />
+            <BaseButton class="mt-4" @click="router.push('/transactions/new')">
+              <font-awesome-icon :icon="['fas', 'plus']" class="ml-2" />
               {{ t('dashboard.addTransaction') }}
             </BaseButton>
-          </router-link>
+
         </div>
       </template>
     </BaseCard>

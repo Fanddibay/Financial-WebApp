@@ -2,6 +2,7 @@ import './assets/main.css'
 
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
+import { listenForPWAInstall } from '@/composables/usePWAInstall'
 
 import App from './App.vue'
 import router from './router'
@@ -13,12 +14,19 @@ import {
   requestPersistentStorage,
   startPwaSyncToCache,
 } from './utils/pwaDataSync'
+import { useTransactionStore } from './stores/transaction'
+import { useToastStore } from './stores/toast'
 import { useTokenStore } from './stores/token'
 import { usePocketStore } from './stores/pocket'
 import { transactionService } from './services/transactionService'
+import { useGoalStore } from './stores/goal'
+import { useSplitStore } from './stores/split'
+import { useRecurringStore } from './stores/recurring'
+import { keys } from './services/storage'
 import { MAIN_POCKET_ID } from './services/pocketService'
 
 async function bootstrap() {
+  const stopInstallListener = listenForPWAInstall()
   // PWA standalone: restore data + license from Cache (shared with Safari) before any store reads
   const syncResult = await syncCacheToLocalStorage()
   if (syncResult.fullRestore) {
@@ -28,6 +36,7 @@ async function bootstrap() {
   await requestPersistentStorage()
 
   const app = createApp(App)
+  app.onUnmount(stopInstallListener)
   const pinia = createPinia()
   app.use(pinia)
   app.use(router)
@@ -40,11 +49,29 @@ async function bootstrap() {
 
   // Initialize token store to ensure device UUID is generated on first load
   const tokenStore = useTokenStore()
-  tokenStore.getOrCreateDeviceId()
+  window.addEventListener('online', tokenStore.checkLicenseStatus)
 
   const pocketStore = usePocketStore()
-  pocketStore.init()
-  transactionService.migratePocketIds(MAIN_POCKET_ID)
+  const transactions = useTransactionStore()
+  try {
+    pocketStore.init()
+    await transactionService.migratePocketIds(MAIN_POCKET_ID)
+    await transactions.fetchTransactions()
+  } catch {
+    useToastStore().error('Data lokal belum dapat dibaca. Data asli dipertahankan.')
+  }
+  window.addEventListener('storage', (event) => {
+    try {
+      tokenStore.onStorageChange(event)
+      if (event.key === keys.transactions) void transactions.fetchTransactions()
+      if (event.key === keys.pockets) pocketStore.fetchPockets()
+      if (event.key === keys.goals || event.key === keys.activity) useGoalStore().fetchGoals()
+      if (event.key === keys.splits) useSplitStore().fetchSplits()
+      if (event.key === keys.recurring) useRecurringStore().fetchRecurrings()
+    } catch {
+      useToastStore().error('Data di tab lain belum dapat dibaca. Muat ulang untuk mencoba lagi.')
+    }
+  })
 
   app.mount('#app')
   startPwaSyncToCache()

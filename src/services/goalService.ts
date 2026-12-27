@@ -1,3 +1,7 @@
+import { changeLedger, computeGoalPrincipal, newEntry } from './transactionService'
+import { MAIN_POCKET_ID } from './pocketService'
+import { keys, readList } from './storage'
+import { localDate } from '@/utils/localDate'
 import type { Goal, CreateGoalData } from '@/types/goal'
 import { DEFAULT_POCKET_COLOR } from '@/utils/pocketColors'
 
@@ -13,14 +17,7 @@ function ensureColor(g: Goal): Goal {
 }
 
 function getGoals(): Goal[] {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    const raw = stored ? JSON.parse(stored) : []
-    const list = Array.isArray(raw) ? raw : []
-    return list.map((g: Goal) => ensureColor(g))
-  } catch {
-    return []
-  }
+  return readList<Goal>(STORAGE_KEY).map(ensureColor)
 }
 
 function saveGoals(goals: Goal[]): void {
@@ -28,17 +25,17 @@ function saveGoals(goals: Goal[]): void {
 }
 
 export function getAllGoals(): Goal[] {
-  return getGoals()
+  return getGoals().filter((g) => !g.archivedAt)
 }
 
 export function getGoalById(id: string): Goal | null {
-  return getGoals().find((g) => g.id === id) ?? null
+  return getAllGoals().find((g) => g.id === id) ?? null
 }
 
 export function createGoal(data: CreateGoalData): Goal {
   const goals = getGoals()
   const now = new Date().toISOString()
-  const today = now.split('T')[0]
+  const today = localDate()
   const goal: Goal = {
     id: generateId(),
     name: data.name.trim() || 'Unnamed Goal',
@@ -59,7 +56,12 @@ export function createGoal(data: CreateGoalData): Goal {
 
 export function updateGoal(
   id: string,
-  data: Partial<Pick<Goal, 'name' | 'icon' | 'targetAmount' | 'durationMonths' | 'color' | 'lastReturnCalculationDate'>>,
+  data: Partial<
+    Pick<
+      Goal,
+      'name' | 'icon' | 'targetAmount' | 'durationMonths' | 'color' | 'lastReturnCalculationDate'
+    >
+  >,
 ): Goal {
   const goals = getGoals()
   const idx = goals.findIndex((g) => g.id === id)
@@ -72,29 +74,38 @@ export function updateGoal(
     ...(data.targetAmount !== undefined && { targetAmount: data.targetAmount }),
     ...(data.durationMonths !== undefined && { durationMonths: data.durationMonths }),
     ...(data.color !== undefined && { color: data.color || DEFAULT_POCKET_COLOR }),
-    ...(data.lastReturnCalculationDate !== undefined && { lastReturnCalculationDate: data.lastReturnCalculationDate }),
+    ...(data.lastReturnCalculationDate !== undefined && {
+      lastReturnCalculationDate: data.lastReturnCalculationDate,
+    }),
   }
   goals[idx] = updated
   saveGoals(goals)
   return updated
 }
 
-export function deleteGoal(id: string): void {
-  const goals = getGoals().filter((g) => g.id !== id)
-  saveGoals(goals)
-}
-
-/**
- * Compute balance per goal from transactions (only income transactions with goalId).
- * Goals cannot go negative - balance is always >= 0.
- */
-export function computeGoalBalances(transactions: Array<{ type: string; amount: number; goalId?: string }>): Record<string, number> {
-  const bal: Record<string, number> = {}
-  for (const t of transactions) {
-    if (t.type === 'income' && t.goalId) {
-      bal[t.goalId] = (bal[t.goalId] ?? 0) + t.amount
+// Preserve history and cash. Simulated investment returns are not spendable money.
+export function deleteGoal(id: string) {
+  return changeLedger((rows, related) => {
+    const goals = getGoals()
+    const goal = goals.find((g) => g.id === id && !g.archivedAt)
+    if (!goal) throw new Error('Target tidak ditemukan.')
+    const amount = computeGoalPrincipal(rows)[id] ?? 0
+    if (amount < 0) throw new Error('Periksa saldo target sebelum mengarsipkan.')
+    if (amount > 0) {
+      rows.push(
+        newEntry({
+          type: 'transfer',
+          date: localDate(),
+          amount,
+          goalId: id,
+          category: '',
+          description: goal.name,
+          pocketId: MAIN_POCKET_ID,
+          transferToPocketId: MAIN_POCKET_ID,
+        }),
+      )
     }
-    // Goals can only receive income, never expenses or transfers
-  }
-  return bal
+    goal.archivedAt = new Date().toISOString()
+    related[keys.goals] = JSON.stringify(goals)
+  })
 }

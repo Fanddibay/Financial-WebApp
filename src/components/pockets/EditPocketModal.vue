@@ -86,7 +86,7 @@ function handleClose() {
           {{ t('pocket.preview') }}
         </p>
         <div
-          class="flex items-center gap-3 rounded-xl border-2 p-3"
+          class="engraved flex items-center gap-3 rounded-2xl border-2 p-4"
           :style="previewStyle"
         >
           <div

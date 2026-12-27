@@ -153,11 +153,11 @@ function togglePasswordChangeForm() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-50 pb-20 dark:bg-slate-900">
+  <div class="admin-page admin-form reveal-section">
     <!-- Header -->
     <div
-      class="sticky top-0 z-10 border-b border-slate-200 bg-white/80 backdrop-blur dark:border-slate-700 dark:bg-slate-900/80">
-      <div class="mx-auto max-w-[430px] px-4 py-4">
+      class="admin-heading">
+      <div class="admin-section">
         <h1 class="text-2xl font-bold text-slate-900 dark:text-slate-100">
           Admin Profile
         </h1>
@@ -168,10 +168,10 @@ function togglePasswordChangeForm() {
     </div>
 
     <!-- Content -->
-    <div class="mx-auto max-w-[430px] px-4 py-4">
+    <div class="admin-section">
       <!-- Account Info Card -->
       <div
-        class="mb-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+        class="card engraved mb-4">
         <h2 class="mb-4 text-xl font-semibold text-slate-900 dark:text-slate-100">Account Information</h2>
 
         <div class="space-y-3">
@@ -190,7 +190,7 @@ function togglePasswordChangeForm() {
               class="mt-1 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-700/50">
               <FontAwesomeIcon :icon="['fas', 'key']" class="text-sm text-slate-400" />
               <span class="text-sm text-slate-900 dark:text-slate-100">
-                {{ user?.user_metadata?.role || 'Admin (whitelist)' }}
+                {{ user?.app_metadata?.role }}
               </span>
             </div>
           </div>
@@ -199,7 +199,7 @@ function togglePasswordChangeForm() {
 
       <!-- Password Change Card -->
       <div
-        class="mb-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+        class="card mb-4">
         <div class="mb-4 flex items-center justify-between">
           <h2 class="text-xl font-semibold text-slate-900 dark:text-slate-100">Security</h2>
           <BaseButton variant="ghost" size="sm" @click="togglePasswordChangeForm">

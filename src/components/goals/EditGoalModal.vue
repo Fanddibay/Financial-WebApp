@@ -100,7 +100,7 @@ function handleClose() {
         </label>
         <IconPicker v-model="icon" />
       </div>
-      <CurrencyInput v-model="targetAmount" :label="t('goal.targetAmount')" />
+      <CurrencyInput income v-model="targetAmount" :label="t('goal.targetAmount')" />
       <BaseInput
         v-model.number="durationMonths"
         type="number"
@@ -113,7 +113,7 @@ function handleClose() {
           {{ t('pocket.preview') }}
         </p>
         <div
-          class="flex items-center gap-3 rounded-xl border-2 p-3"
+          class="engraved flex items-center gap-3 rounded-2xl border-2 p-4"
           :style="previewStyle"
         >
           <div

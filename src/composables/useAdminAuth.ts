@@ -1,4 +1,4 @@
-import { ref, computed } from 'vue'
+import { ref, computed, onScopeDispose } from 'vue'
 import { supabase } from '@/services/supabase'
 import type { User } from '@supabase/supabase-js'
 import { isAdminUser } from '@/utils/adminAuth'
@@ -6,7 +6,7 @@ import { isAdminUser } from '@/utils/adminAuth'
 /**
  * Admin Authentication Composable
  * - Handles admin-only login
- * - Validates role from user_metadata
+ * - Validates role from app_metadata
  * - Stable for local & production
  */
 export function useAdminAuth() {
@@ -25,6 +25,13 @@ export function useAdminAuth() {
       loading.value = true
       error.value = null
 
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      if (!session) {
+        user.value = null
+        return
+      }
       const { data, error: userError } = await supabase.auth.getUser()
 
       if (userError) throw userError
@@ -43,8 +50,7 @@ export function useAdminAuth() {
       user.value = data.user
     } catch (err) {
       user.value = null
-      error.value =
-        err instanceof Error ? err.message : 'Failed to load admin session'
+      error.value = err instanceof Error ? err.message : 'Failed to load admin session'
     } finally {
       loading.value = false
     }
@@ -74,10 +80,7 @@ export function useAdminAuth() {
 
       return { success: true }
     } catch (err) {
-      error.value =
-        err instanceof Error
-          ? err.message
-          : 'Invalid credentials or no admin access'
+      error.value = err instanceof Error ? err.message : 'Invalid credentials or no admin access'
 
       await supabase.auth.signOut()
       user.value = null
@@ -92,21 +95,23 @@ export function useAdminAuth() {
    * Sign out admin
    */
   async function signOut() {
-    await supabase.auth.signOut()
-    user.value = null
+    const { error } = await supabase.auth.signOut()
+    if (!error) user.value = null
+    return { success: !error, error: error?.message }
   }
 
   /**
    * Listen auth changes (refresh-safe)
    */
-  supabase.auth.onAuthStateChange((event) => {
+  const { data } = supabase.auth.onAuthStateChange((event, session) => {
     if (event === 'SIGNED_OUT') {
       user.value = null
     }
     if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
-      loadUser()
+      user.value = session && isAdminUser(session.user) ? session.user : null
     }
   })
+  onScopeDispose(() => data.subscription.unsubscribe())
 
   // Init on first use
   loadUser()

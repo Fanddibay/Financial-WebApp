@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { useDialogFocus } from '@/composables/useDialogFocus'
 
 interface Props {
   isOpen: boolean
@@ -23,39 +23,25 @@ defineSlots<{
   footer?(): unknown
 }>()
 
-function handleEscape(e: KeyboardEvent) {
-  if (e.key === 'Escape' && props.isOpen) {
-    emit('close')
-  }
-}
+const dialog = useDialogFocus(() => props.isOpen, () => emit('close'))
 
 function handleBackdropClick(e: MouseEvent) {
   if (e.target === e.currentTarget) {
     emit('close')
   }
 }
-
-onMounted(() => {
-  document.addEventListener('keydown', handleEscape)
-})
-
-onUnmounted(() => {
-  document.removeEventListener('keydown', handleEscape)
-})
 </script>
 
 <template>
   <Teleport to="body">
-    <Transition enter-active-class="transition-opacity duration-200" enter-from-class="opacity-0"
-      enter-to-class="opacity-100" leave-active-class="transition-opacity duration-200" leave-from-class="opacity-100"
-      leave-to-class="opacity-0">
-      <div v-if="isOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto"
+    <Transition name="overlay">
+      <div v-if="isOpen" class="dialog-overlay fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
         @click="handleBackdropClick">
         <Transition enter-active-class="transition-all duration-200" enter-from-class="opacity-0 scale-95"
           enter-to-class="opacity-100 scale-100" leave-active-class="transition-all duration-200"
           leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-95">
-          <div v-if="isOpen" :class="[
-            'w-full rounded-2xl bg-white shadow-xl dark:bg-slate-800 flex flex-col max-h-[90vh]',
+          <div v-if="isOpen" ref="dialog" role="dialog" aria-modal="true" tabindex="-1" :aria-label="title || undefined" :class="[
+            'w-full rounded-[24px] bg-white shadow-xl dark:bg-slate-800 flex flex-col max-h-[90vh]',
             {
               'max-w-sm': size === 'sm',
               'max-w-md': size === 'md',

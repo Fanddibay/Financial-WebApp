@@ -69,7 +69,7 @@ export function getCategoryIcon(category: string, type: 'income' | 'expense'): s
   )
   
   if (matchedKey) {
-    return categoryIcons[matchedKey]
+    return categoryIcons[matchedKey]!
   }
   
   // Try to match common variations

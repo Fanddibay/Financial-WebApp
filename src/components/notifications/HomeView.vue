@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localDate } from '@/utils/localDate'
 import { computed, onMounted, provide, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePaymentModalStore } from '@/stores/paymentModal'
@@ -62,7 +63,7 @@ const displayTotalBalance = computed(() =>
   profileStore.profile.showBalance ? formatIDR(totalBalanceAllPockets.value) : '••••••••',
 )
 
-const todayKey = computed(() => new Date().toISOString().split('T')[0])
+const todayKey = computed(() => localDate())
 
 const todayTransactions = computed(() =>
   transactions.value.filter((t) => t.date.split('T')[0] === todayKey.value),

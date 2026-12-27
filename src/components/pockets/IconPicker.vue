@@ -13,13 +13,13 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="flex flex-wrap gap-2">
+  <div class="grid grid-cols-[repeat(auto-fit,minmax(44px,1fr))] gap-2">
     <button
       v-for="icon in POCKET_ICONS"
-      :key="icon"
+      :key="icon" :aria-pressed="modelValue === icon"
       type="button"
       :class="[
-        'flex h-10 w-10 items-center justify-center rounded-xl text-xl transition',
+        'flex min-h-11 w-full items-center justify-center rounded-xl text-xl transition',
         modelValue === icon
           ? 'bg-brand text-white ring-2 ring-brand ring-offset-2 dark:ring-offset-slate-800'
           : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600',

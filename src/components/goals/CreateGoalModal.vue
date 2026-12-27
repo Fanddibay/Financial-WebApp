@@ -126,7 +126,7 @@ function submit() {
                 ? 'border-brand bg-brand/10 text-brand dark:bg-brand/20'
                 : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400',
             ]"
-            @click="goalType = 'saving'"
+            :aria-pressed="goalType==='saving'" @click="goalType = 'saving'"
           >
             {{ t('goal.goalTypeSaving') }}
           </button>
@@ -138,7 +138,7 @@ function submit() {
                 ? 'border-brand bg-brand/10 text-brand dark:bg-brand/20'
                 : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400',
             ]"
-            @click="goalType = 'investment'"
+            :aria-pressed="goalType==='investment'" @click="goalType = 'investment'"
           >
             {{ t('goal.goalTypeInvestment') }}
           </button>
@@ -148,7 +148,7 @@ function submit() {
         </p>
       </div>
 
-      <CurrencyInput v-model="targetAmount" :label="t('goal.targetAmount')" :error="error" />
+      <CurrencyInput income v-model="targetAmount" :label="t('goal.targetAmount')" :error="error" />
       <BaseInput
         v-model.number="durationMonths"
         type="number"
@@ -181,7 +181,7 @@ function submit() {
           {{ t('pocket.preview') }}
         </p>
         <div
-          class="flex items-center gap-3 rounded-xl border-2 p-3"
+          class="engraved flex items-center gap-3 rounded-2xl border-2 p-4"
           :style="previewStyle"
         >
           <div

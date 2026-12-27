@@ -16,6 +16,7 @@ export interface ReceiptParseResult {
 
 export interface ReceiptItem {
   name: string
+  /** Unit price. Multiply by quantity once to obtain a line total. */
   price: number
   quantity?: number
 }
@@ -59,46 +60,10 @@ function parseIDRAmount(numStr: string): number {
   const raw = numStr.trim().replace(/\s/g, '')
   if (!raw || !/\d/.test(raw)) return NaN
 
-  // Indonesian: digits with . as thousands and ,XX (1-2 decimal digits) at end → e.g. 238.921,00
-  const idrDecimalMatch = raw.match(/^(\d{1,3}(?:\.\d{3})*),(\d{1,2})$/)
-  if (idrDecimalMatch) {
-    const intPart = idrDecimalMatch[1].replace(/\./g, '')
-    const decPart = idrDecimalMatch[2].padEnd(2, '0').slice(0, 2)
-    return parseInt(intPart, 10) + parseInt(decPart, 10) / 100
-  }
-
-  // Indonesian: only dots as thousands (no comma), e.g. 44.100, Rp38.000, 1.002.500
-  if (/^\d{1,3}(?:\.\d{3})*(?:\.\d{1,2})?$/.test(raw)) {
-    const normalized = raw.replace(/\.(?=\d{3})/g, '').replace(/\.(\d{1,2})$/, ',$1')
-    const parts = normalized.split(',')
-    if (parts.length === 2) {
-      return parseInt(parts[0].replace(/\D/g, ''), 10) + parseInt(parts[1].padEnd(2, '0').slice(0, 2), 10) / 100
-    }
-    return parseInt(raw.replace(/\./g, ''), 10)
-  }
-
-  // US/international: comma = thousands, dot = decimal, e.g. 295,392.00
-  if (/^\d{1,3}(?:,\d{3})*(?:\.\d+)?$/.test(raw)) {
-    return parseFloat(raw.replace(/,/g, ''))
-  }
-
-  // Comma-only thousands (no decimal), e.g. 75,400 or 77,400
-  if (/^\d{1,3}(?:,\d{3})+$/.test(raw)) {
-    return parseInt(raw.replace(/,/g, ''), 10)
-  }
-
-  // Fallback: remove spaces and commas, then treat remaining dot as decimal only if followed by 1-2 digits at end
-  const noSpace = raw.replace(/\s/g, '')
-  const fallbackDecimal = noSpace.match(/^([\d.]+),(\d{1,2})$/)
-  if (fallbackDecimal) {
-    const intPart = fallbackDecimal[1].replace(/\./g, '')
-    const decPart = fallbackDecimal[2].padEnd(2, '0').slice(0, 2)
-    return parseInt(intPart, 10) + parseInt(decPart, 10) / 100
-  }
-  const digitsOnly = noSpace.replace(/[^\d]/g, '')
-  return digitsOnly ? parseInt(digitsOnly, 10) : NaN
+  const integer = raw.replace(/[.,]\d{1,2}$/, '').replace(/[.,]/g, '')
+  const decimals = raw.match(/[.,](\d{1,2})$/)?.[1] ?? '0'
+  return Number(integer + '.' + decimals)
 }
-
 
 /**
  * Extract numbers from text with their context
@@ -141,52 +106,25 @@ function extractNumbers(text: string): NumberMatch[] {
   const lines = text.split('\n')
 
   lines.forEach((line, lineIndex) => {
-    const numberPatterns = [
-      /(?:Rp\.?\s*|IDR\.?\s*|Rupiah\s*)?(\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{2})?)/gi,
-      /(?:total|amount|nominal|jumlah|bayar|tagihan|payment\s*amount)\s*:?\s*(\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{2})?)/gi,
-      /(\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{2})?)\s*(?:\.|,|$)/g,
-      /(\d{3,}(?:[.,]\d{2})?)/g,
-      /(\d+[.,]\d{3,})/g,
-    ]
-
-    numberPatterns.forEach((pattern) => {
-      const matches = Array.from(line.matchAll(pattern))
-      matches.forEach((match) => {
-        if (match.index === undefined) return
-        const beforeMatch = line.substring(Math.max(0, match.index - 8), match.index)
-        const afterMatch = line.substring(match.index + match[0].length, match.index + match[0].length + 8)
-        const context = (beforeMatch + match[0] + afterMatch).toLowerCase()
-
-        if (/\d{1,2}[\/\-:]\d{1,2}/.test(context)) return
-
-        const rawNum = match[1] || ''
-        const value = parseIDRAmount(rawNum)
-
-        if (!Number.isFinite(value) || value < 100 || value > 1000000000) return
-        if (isLikelyYear(value, line)) return
-
-        const isDuplicate = numbers.some(
-          (n) => n.lineIndex === lineIndex &&
-                 Math.abs(n.position - match.index) < 10 &&
-                 Math.abs(n.value - value) < 100
-        )
-        if (!isDuplicate) {
-          numbers.push({
-            value: Math.round(value),
-            original: match[0],
-            line: line.trim(),
-            lineIndex,
-            position: match.index,
-          })
-        }
+    // Match each price once. A three-digit prefix of "24000" used to compete with
+    // the whole amount and win the distance tie next to a TOTAL label.
+    const prices = /(?:Rp\.?\s*|IDR\.?\s*|Rupiah\s*)?((?:\d{1,3}(?:[.,\s]\d{3})+|\d+)(?:[.,]\d{2})?)(?!\d)/gi
+    for (const match of line.matchAll(prices)) {
+      const position = match.index!
+      const context = line.slice(Math.max(0, position - 8), position + match[0].length + 8)
+      if (/\d{1,2}[/\-:]\d{1,2}/.test(context)) continue
+      const value = parseIDRAmount(match[1]!)
+      if (!Number.isFinite(value) || value < 100 || value > 1e9 || isLikelyYear(value, line)) continue
+      numbers.push({
+        value: Math.round(value),
+        original: match[0],
+        line: line.trim(),
+        lineIndex,
+        position,
       })
-    })
+    }
   })
-
-  return numbers.sort((a, b) => {
-    if (a.lineIndex !== b.lineIndex) return a.lineIndex - b.lineIndex
-    return a.position - b.position
-  })
+  return numbers
 }
 
 /**
@@ -296,10 +234,10 @@ function detectTotalTier1(text: string, numbers: NumberMatch[]): {
     distance: number
   } | null = null
 
-  lines.forEach((line, lineIndex) => {
+  for (const [lineIndex,line] of lines.entries()) {
     const lowerLine = line.toLowerCase()
     const lineNumbers = numbers.filter((n) => n.lineIndex === lineIndex && n.value >= minAmount)
-    if (lineNumbers.length === 0) return
+    if (lineNumbers.length === 0) continue
 
     for (const { pattern, weight } of TOTAL_KEYWORDS) {
       const keywordMatch = lowerLine.match(pattern)
@@ -332,7 +270,7 @@ function detectTotalTier1(text: string, numbers: NumberMatch[]): {
         }
       }
     }
-  })
+  }
 
   if (bestSameLine) {
     return {
@@ -345,7 +283,7 @@ function detectTotalTier1(text: string, numbers: NumberMatch[]): {
   // --- Pass 2: Nearby lines (within 1 line), prefer number closest to keyword ---
   let bestNearby: { amount: number; confidence: 'high' | 'medium' | 'low'; keyword: string; distance: number } | null = null
 
-  lines.forEach((line, lineIndex) => {
+  for (const [lineIndex,line] of lines.entries()) {
     const lowerLine = line.toLowerCase()
     for (const { pattern, weight } of TOTAL_KEYWORDS) {
       const keywordMatch = lowerLine.match(pattern)
@@ -364,7 +302,7 @@ function detectTotalTier1(text: string, numbers: NumberMatch[]): {
         }
       }
     }
-  })
+  }
 
   if (bestNearby) {
     return { amount: bestNearby.amount, confidence: bestNearby.confidence, keyword: bestNearby.keyword }
@@ -398,7 +336,7 @@ function detectTotalTier2(numbers: NumberMatch[], threshold: number = 500): {
   const onTotalLine = validNumbers.filter((n) => lineHasTotalKeyword(n.line))
   if (onTotalLine.length > 0) {
     const byLineDesc = onTotalLine.sort((a, b) => b.lineIndex - a.lineIndex)
-    const lastLineIndex = byLineDesc[0].lineIndex
+    const lastLineIndex = byLineDesc[0]!.lineIndex
     const onLastTotalLine = byLineDesc.filter((n) => n.lineIndex === lastLineIndex)
     const pick = onLastTotalLine.reduce((a, b) => (a.value >= b.value ? a : b))
     return { amount: pick.value, confidence: 'low' }
@@ -419,7 +357,7 @@ function isItemExcludedLine(line: string): boolean {
   const lower = line.trim().toLowerCase()
   if (lower.length < 2) return true
   const exclude = [
-    /^\s*(total|subtotal|jumlah|bayar|tagihan|payment|balance|ppn|pajak|tax|service|servis|diskon|discount)\b/i,
+    /^\s*(total|subtotal|jumlah|bayar|tagihan|payment|balance|ppn|pajak|tax|service|servis|diskon|discount|tunai|cash|kembali|kembalian|change|grand total)\b/i,
     /total\s*:|subtotal\s*:|jumlah\s*:|bayar\s*:/i,
     /^(no\.?|qty|nama|item|harga|price|amount)\s*$/i,
     /receipt|invoice|struk|faktur/i,
@@ -473,7 +411,6 @@ function detectItems(text: string, numbers: NumberMatch[]): ReceiptItem[] {
     // Strategy B: two or more numbers → last is price; if second-to-last is small (1–99), treat as qty
     const lastNum = lineNumbers[lineNumbers.length - 1]!
     const secondLast = lineNumbers.length >= 2 ? lineNumbers[lineNumbers.length - 2]! : null
-    const price = lastNum.value
     let qty = 1
     if (secondLast && secondLast.value >= 1 && secondLast.value <= 99 && secondLast.position < lastNum.position) {
       qty = Math.round(secondLast.value)
@@ -486,7 +423,10 @@ function detectItems(text: string, numbers: NumberMatch[]): ReceiptItem[] {
     const key = lineIndex * 10000 + lastNum.position
     if (processedByLine.has(key)) return
     processedByLine.add(key)
-    items.push({ name, price, quantity: qty > 1 ? qty : undefined })
+    // With both unit and extended prices, preserve quantity only when the math agrees.
+    const extended = qty > 1 && secondLast && secondLast.value * qty === lastNum.value
+    const price = extended ? secondLast.value : lastNum.value
+    items.push({ name, price, quantity: extended ? qty : undefined })
   })
 
   return items
@@ -561,7 +501,7 @@ function extractDate(text: string): string {
     /(?:tanggal|tgl|date)\s*:?\s*(\d{1,2})\s+(jan|feb|mar|apr|mei|jun|jul|agu|sep|okt|nov|des)[a-z]*\s+(\d{2,4})/i,
   ]
   for (let pi = 0; pi < labelPatterns.length; pi++) {
-    const pattern = labelPatterns[pi]
+    const pattern = labelPatterns[pi]!
     const match = fullText.match(pattern)
     if (!match) continue
     const m1 = match[1] ?? ''
@@ -602,7 +542,7 @@ function extractDate(text: string): string {
     /(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2}),?\s+(\d{4})/i,
   ]
   for (let pi = 0; pi < monthNamePatterns.length; pi++) {
-    const match = fullText.match(monthNamePatterns[pi])
+    const match = fullText.match(monthNamePatterns[pi]!)
     if (!match) continue
     const m1 = match[1] ?? ''
     const m2 = match[2] ?? ''
@@ -791,8 +731,8 @@ export function parseReceiptText(text: string): Partial<TransactionFormData> | P
     // Calculate sum of items
     const itemsSum = items.reduce((sum, item) => sum + item.price * (item.quantity || 1), 0)
 
-    // If items sum is close to detected total (within 10%), return items
-    if (Math.abs(itemsSum - detectedAmount) / detectedAmount < 0.1) {
+    // Fees and discounts belong in the paid amount. Split only an exact match.
+    if (itemsSum === detectedAmount) {
       return items.map((item) => ({
         type: 'expense' as const,
         amount: item.price * (item.quantity || 1),

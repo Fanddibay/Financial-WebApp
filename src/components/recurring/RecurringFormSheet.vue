@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { localDate } from '@/utils/localDate'
 import { ref, watch } from 'vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import SegmentControl from '@/components/ui/SegmentControl.vue'
+import BaseDatePicker from '@/components/ui/BaseDatePicker.vue'
 import CurrencyInput from '@/components/ui/CurrencyInput.vue'
 import type { RecurringFrequency } from '@/types/recurring'
 import { useRecurringStore } from '@/stores/recurring'
@@ -32,7 +35,7 @@ const type = ref<'income' | 'expense'>('expense')
 const pocketId = ref(MAIN_POCKET_ID)
 const frequency = ref<RecurringFrequency>('monthly')
 const customIntervalDays = ref(7)
-const startDate = ref(new Date().toISOString().split('T')[0]!)
+const startDate = ref(localDate())
 
 const activePockets = ref(
   getActivePockets(pocketStore.pockets, tokenStore.isLicenseActive),
@@ -67,7 +70,7 @@ watch(
         pocketId.value = activePockets.value[0]?.id ?? MAIN_POCKET_ID
         frequency.value = 'monthly'
         customIntervalDays.value = 7
-        startDate.value = new Date().toISOString().split('T')[0]!
+        startDate.value = localDate()
       }
     }
   },
@@ -116,46 +119,21 @@ function save() {
       <div>
         <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('recurring.name') }}</label>
         <input
-          v-model="name"
+          v-model="name" :aria-label="t('recurring.name')"
           type="text"
           :placeholder="t('recurring.namePlaceholder')"
           class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
         />
       </div>
-      <CurrencyInput v-model="amount" :label="t('recurring.amount')" />
-      <div>
-        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('recurring.type') }}</label>
-        <div class="mt-2 flex gap-2">
-          <button
-            type="button"
-            :class="[
-              'flex-1 rounded-xl border px-4 py-2.5 text-sm font-medium transition',
-              type === 'expense'
-                ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-900/30 dark:text-rose-300'
-                : 'border-slate-200 bg-white text-slate-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-400',
-            ]"
-            @click="type = 'expense'"
-          >
-            {{ t('recurring.typeExpense') }}
-          </button>
-          <button
-            type="button"
-            :class="[
-              'flex-1 rounded-xl border px-4 py-2.5 text-sm font-medium transition',
-              type === 'income'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300'
-                : 'border-slate-200 bg-white text-slate-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-400',
-            ]"
-            @click="type = 'income'"
-          >
-            {{ t('recurring.typeIncome') }}
-          </button>
-        </div>
-      </div>
+      <SegmentControl v-model="type" :label="t('recurring.type')" :options="[
+        {value:'expense',label:t('recurring.typeExpense')},
+        {value:'income',label:t('recurring.typeIncome')},
+      ]" />
+      <CurrencyInput v-model="amount" :income="type === 'income'" :label="t('recurring.amount')" />
       <div v-if="activePockets.length > 1">
         <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('recurring.pocket') }}</label>
         <select
-          v-model="pocketId"
+          v-model="pocketId" :aria-label="t('recurring.pocket')"
           class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-slate-900 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
         >
           <option v-for="p in activePockets" :key="p.id" :value="p.id">{{ p.icon }} {{ p.name }}</option>
@@ -163,10 +141,10 @@ function save() {
       </div>
       <div>
         <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('recurring.frequency') }}</label>
-        <div class="mt-2 grid grid-cols-2 gap-2">
+        <div class="touch-choice mt-2 grid grid-cols-2 gap-2">
           <button
             v-for="f in ['daily', 'weekly', 'monthly', 'custom']"
-            :key="f"
+            :key="f" :aria-pressed="frequency === f"
             type="button"
             :class="[
               'rounded-xl border px-3 py-2.5 text-sm font-medium transition',
@@ -181,7 +159,7 @@ function save() {
         </div>
         <div v-if="frequency === 'custom'" class="mt-2">
           <input
-            v-model.number="customIntervalDays"
+            v-model.number="customIntervalDays" :aria-label="t('recurring.customIntervalLabel')"
             type="number"
             min="1"
             max="365"
@@ -190,14 +168,7 @@ function save() {
           />
         </div>
       </div>
-      <div>
-        <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">{{ t('recurring.startDate') }}</label>
-        <input
-          v-model="startDate"
-          type="date"
-          class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-slate-900 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-        />
-      </div>
+      <BaseDatePicker v-model="startDate" :label="t('recurring.startDate')" />
     </div>
     <template #footer>
       <BaseButton variant="primary" class="w-full" :disabled="!canSave()" @click="save">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useProfileStore } from '@/stores/profile'
 import { computed, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useGoalStore } from '@/stores/goal'
@@ -64,7 +65,7 @@ const progressPercent = computed(() => {
   return Math.min(100, Math.round((currentBalance.value / goal.value.targetAmount) * 100))
 })
 
-const showBalance = ref(true)
+const showBalance = ref(useProfileStore().profile.showBalance)
 const activeTab = ref<'transactions' | 'overview' | 'investment-activity'>('transactions')
 
 const isInvestmentGoal = computed(() => goal.value?.type === 'investment')
@@ -102,7 +103,8 @@ provide('transactionMenuSetOpenId', (id: string | null) => {
   transactionMenuOpenId.value = id
 })
 
-const canWithdraw = computed(() => currentBalance.value > 0)
+const availablePrincipal = computed(() => goalId.value ? goalStore.goalBalances[goalId.value] ?? 0 : 0)
+const canWithdraw = computed(() => availablePrincipal.value > 0)
 
 const goalTransactions = computed(() => {
   const id = goalId.value
@@ -160,11 +162,13 @@ const goalInsights = computed(() => {
   return insights
 })
 
-const headerBg = computed(() => goal.value?.color ?? DEFAULT_POCKET_COLOR)
+const headerBg = computed(() => goal.value?.color && goal.value.color !== DEFAULT_POCKET_COLOR
+  ? goal.value.color : '#efddcb')
 const isDarkHeader = computed(() => luminance(headerBg.value) < 0.4)
 
 function goBack() {
-  router.back()
+  if (window.history.state?.back) router.back()
+  else router.replace('/pockets?tab=goal')
 }
 
 function handleAddTransaction() {
@@ -194,7 +198,12 @@ async function confirmDelete() {
   const transaction = txStore.transactions.find(t => t.id === transactionToDelete.value)
   const description = transaction?.description || 'Transaction'
 
-  await txStore.deleteTransaction(transactionToDelete.value)
+  try {
+    await txStore.deleteTransaction(transactionToDelete.value)
+  } catch {
+    toastStore.error(t('transactions.deleteFailed'))
+    return
+  }
   transactionToDelete.value = null
   showDeleteConfirm.value = false
   toastStore.deleteToast(t('transactions.deleteSuccessDesc', { description }))
@@ -215,10 +224,15 @@ function handleEditGoalSaved(data: { name: string; icon: string; targetAmount: n
   toastStore.success(t('goal.editSuccess'))
 }
 
-function handleDeleteGoalConfirm() {
+async function handleDeleteGoalConfirm() {
   if (!goalId.value || !goal.value) return
   const goalName = goal.value.name
-  goalStore.deleteGoal(goalId.value)
+  try {
+    await goalStore.deleteGoal(goalId.value)
+  } catch (error) {
+    toastStore.error(error instanceof Error ? error.message : t('common.error'))
+    return
+  }
   showDeleteGoalModal.value = false
   toastStore.deleteToast(t('goal.deleteSuccess', { name: goalName }))
   router.push('/pockets?tab=goal')
@@ -242,7 +256,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[430px] space-y-6 pb-12" :class="goal ? 'pt-0' : 'pt-4'">
+  <div class="detail-page space-y-6" :class="goal ? 'pt-0' : 'pt-4'">
     <div v-if="!goal" class="py-12 text-center text-slate-500 dark:text-slate-400">
       <p>{{ t('goal.selectGoal') }}</p>
       <button type="button" class="mt-4 rounded-lg bg-brand px-4 py-2 font-medium text-white hover:bg-brand-dark"
@@ -288,13 +302,10 @@ onMounted(() => {
     </div>
 
     <template v-else>
-      <!-- Flex layout: fixed top (no scroll), only tab content scrolls -->
-      <div class="flex h-[calc(100dvh-5.5rem)] min-h-[280px] flex-col overflow-hidden">
-        <!-- Fixed top section (never scrolls) -->
+      <div class="flex flex-col">
         <div class="flex shrink-0 flex-col gap-4">
-          <!-- Header: full goal color, no gap top/left/right. -mx-4 edge-to-edge; safe-area for content -->
-          <div class="-mx-4 rounded-t-2xl pb-6 pt-[max(1rem,env(safe-area-inset-top))] px-8"
-            :style="{ backgroundColor: headerBg }">
+          <div class="wallet-detail engraved rounded-[22px] px-5 pb-6 pt-3 sm:px-7 sm:pb-7 sm:pt-5"
+            :style="{ backgroundColor: headerBg }" :class="{ inverted:isDarkHeader }">
             <!-- Top row: Back + Actions -->
             <div class="flex items-center justify-between">
               <button type="button" :class="[
@@ -350,13 +361,24 @@ onMounted(() => {
                   : 'text-slate-600 hover:bg-black/10 hover:text-slate-900',
               ]" :aria-label="showBalance ? t('home.hideBalance') : t('home.showBalance')"
                 @click="showBalance = !showBalance">
-                <font-awesome-icon :icon="['fas', showBalance ? 'eye-slash' : 'eye']" class="h-5 w-5" />
+                <font-awesome-icon :icon="['fas', showBalance ? 'eye' : 'eye-slash']" class="h-5 w-5" />
               </button>
+            </div>
+            <div v-if="goal.targetAmount>0" class="goal-meter">
+              <div class="mb-2 flex justify-between gap-3 text-sm">
+                <span class="font-bold">{{ progressPercent }}%</span>
+                <span v-if="showBalance" class="min-w-0 text-right [overflow-wrap:anywhere]">
+                  {{ !remainingAmount ? t('mobile.reached') : t('mobile.remaining',{amount:formatIDR(remainingAmount)}) }}
+                </span>
+              </div>
+              <div class="h-2.5 overflow-hidden rounded-full bg-black/10" role="progressbar" :aria-label="t('goal.progress')" :aria-valuenow="Math.max(0,progressPercent)" aria-valuemin="0" aria-valuemax="100">
+                <div class="h-full rounded-full bg-current" :style="{width: Math.max(0,progressPercent)+'%'}"></div>
+              </div>
             </div>
           </div>
 
           <!-- Action buttons: horizontal icon + label -->
-          <div class="flex flex-col gap-2 px-4">
+          <div class="wallet-actions grid grid-cols-2 gap-2">
             <button type="button"
               class="flex items-center justify-center gap-2 rounded-xl border-2 border-slate-200 bg-white py-2.5 transition hover:border-brand/40 hover:bg-brand/5 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40"
               @click="handleAddTransaction">
@@ -368,7 +390,7 @@ onMounted(() => {
               class="flex items-center justify-center gap-2 rounded-xl border-2 border-slate-200 bg-white py-2.5 transition hover:border-brand/40 hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-slate-200 disabled:hover:bg-white dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40 dark:disabled:hover:border-slate-700 dark:disabled:hover:bg-slate-800"
               @click="handleWithdraw">
               <font-awesome-icon :icon="['fas', 'arrow-up-from-bracket']" class="h-5 w-5 shrink-0"
-                :class="canWithdraw ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400 dark:text-slate-500'" />
+                :class="canWithdraw ? 'text-brand dark:text-brand-light' : 'text-slate-400 dark:text-slate-500'" />
               <span class="text-xs font-medium text-slate-700 dark:text-slate-300">{{ t('goal.withdraw') }}</span>
             </button>
           </div>
@@ -379,30 +401,30 @@ onMounted(() => {
           </p>
 
           <!-- Tabs: same width and style as Pocket detail -->
-          <div class="shrink-0 mt-4 border-b border-slate-200 dark:border-slate-700">
+          <div class="detail-tabs shrink-0">
             <div class="flex gap-1 px-0">
               <button type="button" :class="[
                 'flex-1  px-0 py-3 text-sm font-medium transition',
                 activeTab === 'transactions'
                   ? 'bg-slate-100 text-slate-900 dark:bg-slate-700 dark:text-slate-100'
                   : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300',
-              ]" @click="activeTab = 'transactions'">
+              ]" :aria-pressed="activeTab === 'transactions'" @click="activeTab = 'transactions'">
                 {{ t('pocket.tabTransactions') }}
               </button>
               <button type="button" :class="[
-                'flex-1  px-4 py-3 text-sm font-medium transition',
+                'flex-1 px-2 py-3 text-sm font-semibold transition',
                 activeTab === 'overview'
                   ? 'bg-slate-100 text-slate-900 dark:bg-slate-700 dark:text-slate-100'
                   : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300',
-              ]" @click="activeTab = 'overview'">
+              ]" :aria-pressed="activeTab === 'overview'" @click="activeTab = 'overview'">
                 {{ t('pocket.tabOverview') }}
               </button>
               <button v-if="isInvestmentGoal" type="button" :class="[
-                'flex-1  px-4 py-3 text-sm font-medium transition',
+                'flex-1 px-2 py-3 text-sm font-semibold transition',
                 activeTab === 'investment-activity'
                   ? 'bg-slate-100 text-slate-900 dark:bg-slate-700 dark:text-slate-100'
                   : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300',
-              ]" @click="activeTab = 'investment-activity'">
+              ]" :aria-pressed="activeTab === 'investment-activity'" @click="activeTab = 'investment-activity'">
                 {{ t('goal.investmentActivityTitle') }}
               </button>
             </div>
@@ -410,11 +432,11 @@ onMounted(() => {
         </div>
 
         <!-- Scrollable content -->
-        <div class="min-h-0 flex-1 overflow-y-auto px-4">
+        <div class="min-w-0">
           <!-- Transactions tab -->
           <div v-if="activeTab === 'transactions'" class="space-y-4 py-4">
             <div v-if="latestSeven.length > 0" class="space-y-2">
-              <TransactionCard v-for="tx in latestSeven" :key="tx.id" :transaction="tx"
+              <TransactionCard v-for="tx in latestSeven" :key="tx.id" :transaction="tx" :hide-amount="!showBalance"
                 :disable-transfer-navigation="true" @edit="handleEdit(tx.id)" @delete="handleDelete(tx.id)" />
               <button v-if="goalTransactions.length > 7" type="button"
                 class="w-full rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/50 py-3 text-sm font-medium text-slate-600 transition hover:border-brand/40 hover:bg-brand/5 hover:text-brand dark:border-slate-700 dark:bg-slate-800/30 dark:text-slate-400"
@@ -461,7 +483,7 @@ onMounted(() => {
                 <p v-if="investmentState.principal === 0" class="text-xs text-slate-500 dark:text-slate-400">
                   {{ t('goal.startInvestingToSeeGrowth') }}
                 </p>
-                <p class="text-xs text-amber-600 dark:text-amber-400">
+                <p class="text-xs text-brand dark:text-brand-light">
                   {{ t('goal.investmentDisclaimerShort') }}
                 </p>
               </div>
@@ -500,7 +522,7 @@ onMounted(() => {
             </div>
 
             <!-- Insight section: helpful summary below transaction count -->
-            <div v-if="goalInsights.length > 0"
+            <div v-if="showBalance && goalInsights.length > 0"
               class="rounded-xl border border-brand/20 bg-brand/5 p-4 dark:bg-brand/10">
               <h3 class="text-sm font-semibold text-slate-900 dark:text-slate-100">{{ t('goal.insightTitle') }}</h3>
               <ul class="mt-3 space-y-2">
@@ -523,11 +545,11 @@ onMounted(() => {
                 class="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/50 px-4 py-3 dark:border-slate-700 dark:bg-slate-800/30">
                 <div class="min-w-0 flex-1">
                   <p class="font-medium text-slate-900 dark:text-slate-100">
-                    +{{ formatIDR(entry.amount) }} — {{ locale === 'id' ? t('goal.dailyInvestmentReturnId') :
+                    {{ showBalance ? '+' + formatIDR(entry.amount) : '••••••' }} — {{ locale === 'id' ? t('goal.dailyInvestmentReturnId') :
                       t('goal.dailyInvestmentReturn') }}
                   </p>
                   <p class="text-xs text-slate-500 dark:text-slate-400">
-                    {{ new Date(entry.date).toLocaleDateString(locale === 'id' ? 'id-ID' : 'en-US', {
+                    {{ new Date(entry.date.slice(0,10)+'T00:00:00').toLocaleDateString(locale === 'id' ? 'id-ID' : 'en-US', {
                       day: 'numeric',
                       month: 'short', year: 'numeric'
                     }) }}
@@ -552,7 +574,7 @@ onMounted(() => {
 
     <AddTransactionModal :is-open="showAddModal" :locked-goal-id="goalId" @close="handleAddModalClose" />
     <WithdrawFromGoalModal v-if="goal" :is-open="showWithdrawModal" :goal-id="goal.id" :goal-name="goal.name"
-      :current-balance="currentBalance" @close="showWithdrawModal = false" @success="handleWithdrawSuccess" />
+      :current-balance="availablePrincipal" @close="showWithdrawModal = false" @success="handleWithdrawSuccess" />
     <GoalActionMenu :is-open="showActionMenu" :goal="goal" @close="showActionMenu = false"
       @edit="showEditGoalModal = true" @download-json="showExportJsonModal = true"
       @delete="showDeleteGoalModal = true" />
@@ -567,7 +589,7 @@ onMounted(() => {
       @close="showExportJsonModal = false" @success="handleExportJsonSuccess" @error="handleExportJsonError" />
 
     <ConfirmModal :is-open="showDeleteConfirm" :title="t('transactions.deleteTransaction')"
-      :message="t('transactions.deleteTransactionConfirm')" confirm-text="Delete" variant="danger"
+      :message="t('transactions.deleteTransactionConfirm')" :confirm-text="t('common.delete')" variant="danger"
       @confirm="confirmDelete" @close="showDeleteConfirm = false" />
   </div>
 </template>

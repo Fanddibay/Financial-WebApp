@@ -16,17 +16,23 @@ export default {
     },
     extend: {
       fontFamily: {
-        sans: ['"TT Commons"', 'Outfit', 'Inter', ...defaultTheme.fontFamily.sans],
+        sans: ['"Inter Variable"', ...defaultTheme.fontFamily.sans],
+        display: ['"Plus Jakarta Sans Variable"', '"Inter Variable"', ...defaultTheme.fontFamily.sans],
       },
       colors: {
+        slate: {
+          50: '#f8f7f5', 100: '#f2f0ec', 200: '#e8e5df', 300: '#cdc8c1',
+          400: '#a7a198', 500: '#756f67', 600: '#5f5953', 700: '#403d38',
+          800: '#22211f', 900: '#171614', 950: '#100f0e',
+        },
         brand: {
-          DEFAULT: '#42b883',
-          dark: '#1f6f5e',
-          light: '#74d8a6',
+          DEFAULT: '#79553c',
+          dark: '#533922',
+          light: '#ebd5bd',
         },
       },
       boxShadow: {
-        soft: '0 15px 35px -15px rgb(15 23 42 / 0.35)',
+        soft: '0 10px 30px -12px rgb(48 33 18 / 0.18)',
       },
     },
   },
