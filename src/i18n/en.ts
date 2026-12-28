@@ -69,6 +69,7 @@ export default {
     debtTitle: 'Debts & loans',
     calendar: 'Calendar',
     calendarTitle: 'Money calendar',
+    year: 'Year',
     add: 'Add',
     newBudget: 'Set budget',
     editBudget: 'Edit budget',

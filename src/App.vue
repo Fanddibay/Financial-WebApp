@@ -91,7 +91,7 @@ const showAdminNav = computed(() => {
       <RouterView />
     </main>
 
-    <ChatButton v-if="!isAdminRoute" />
+    <ChatButton v-if="!isAdminRoute" :content="content" />
     <BottomNav v-if="!isAdminRoute" />
     <AdminBottomNav v-if="showAdminNav" />
 

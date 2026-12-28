@@ -437,4 +437,58 @@ if (fromCalendar) open(fromCalendar)
 .dark .debt-detail .plan-meter {
   background: #ffffff22;
 }
+@media (max-width: 480px) {
+  .plan-empty {
+    padding: 15px;
+    text-align: left;
+  }
+  .plan-empty .plan-badge {
+    display: inline-grid;
+    width: 32px;
+    height: 32px;
+    border-radius: 12px;
+    vertical-align: middle;
+    margin: 0 9px 0 0;
+  }
+  .plan-empty .plan-badge svg {
+    width: 20px;
+  }
+  .plan-empty h3 {
+    display: inline;
+    vertical-align: middle;
+  }
+  .plan-empty p {
+    margin: 9px 0 0;
+    max-width: none;
+  }
+}
+@media (max-width: 480px) and (max-height: 760px) {
+  .debts.fp-page {
+    padding-block: 12px;
+  }
+  .debts :deep(.page-heading) {
+    margin-bottom: 10px;
+  }
+  .plan-layout {
+    gap: 12px;
+  }
+  .debt-sums .plan-badge {
+    display: inline-grid;
+    width: 32px;
+    height: 32px;
+    border-radius: 12px;
+    vertical-align: middle;
+    margin-right: 6px;
+  }
+  .debt-sums small {
+    display: inline;
+    vertical-align: middle;
+  }
+  .debt-sums strong {
+    margin-top: 5px;
+  }
+  .add-debt {
+    margin-top: 14px;
+  }
+}
 </style>

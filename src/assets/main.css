@@ -161,6 +161,9 @@
 @media (max-width: 340px) {
   .app-header .wordmark { font-size: 13px; gap: 3px }
 }
+@media (max-width: 480px) and (max-height: 710px) {
+  :root { --bar: 56px }
+}
 @media (max-width: 370px) {
   .wordmark { font-size: 15px; gap: 4px }
   .wordmark img { width: 25px; height: 25px }

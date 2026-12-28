@@ -1029,6 +1029,9 @@ onUnmounted(() => document.querySelector('main')?.removeEventListener('scroll', 
     bottom: var(--chat-bottom);
     right: auto;
     left: var(--chat-edge);
+    background: transparent;
+    color: var(--ink);
+    box-shadow: none;
   }
 }
 </style>

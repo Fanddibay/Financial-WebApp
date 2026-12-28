@@ -19,12 +19,13 @@ import { newId } from '@/services/storage'
 import {
   calendarItems,
   daysInMonth,
+  shiftMonth,
   type Reminder,
   type Direction,
   type CalendarItem,
 } from '@/services/planner'
 import PlannerHeader from '@/components/planner/PlannerHeader.vue'
-import MonthSwitch from '@/components/planner/MonthSwitch.vue'
+import CalendarMonth from '@/components/planner/CalendarMonth.vue'
 import PlanButtons from '@/components/planner/PlanButtons.vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import CurrencyInput from '@/components/ui/CurrencyInput.vue'
@@ -98,6 +99,38 @@ function pick(value: string) {
   day.value = value
   view.value = 'day'
 }
+function today() {
+  month.value = planner.month
+  pick(planner.today)
+}
+const grid = ref<HTMLElement>()
+function stepMonth(step: number, keyboard = false) {
+  const next = shiftMonth(month.value, step)
+  if (!isBookDate(next + '-01')) return
+  month.value = next
+  if (keyboard) {
+    nextTick(() => {
+      const target =
+        grid.value?.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ??
+        grid.value?.querySelector('button')
+      target?.focus()
+    })
+  }
+}
+let start: Touch | undefined
+function startSwipe(event: TouchEvent) {
+  start = event.touches.length === 1 ? event.touches[0] : undefined
+}
+function endSwipe(event: TouchEvent) {
+  const from = start
+  start = undefined
+  const to = event.changedTouches[0]
+  if (!from || !to || from.identifier !== to.identifier || event.touches.length) return
+  const dx = to.clientX - from.clientX
+  if (Math.abs(dx) < 52 || Math.abs(dx) < Math.abs(to.clientY - from.clientY) * 2) return
+  if (event.cancelable) event.preventDefault()
+  stepMonth(dx < 0 ? 1 : -1)
+}
 watch(month, (m) => {
   if (day.value.slice(0, 7) !== m) day.value = m === planner.month ? planner.today : m + '-01'
 })
@@ -165,19 +198,30 @@ function itemType(e: CalendarItem) {
     <PlannerHeader :title="t('plan.calendarTitle')" :action="t('plan.newEvent')" @add="edit()" />
     <div class="plan-layout">
       <div>
-        <MonthSwitch v-model="month" />
-        <div class="calendar-paper plan-pop" :key="month">
-          <div class="plan-pair calendar-sums">
-            <div>
-              <small>{{ t('plan.cashflow') }}</small
-              ><strong>{{ net(true) }}</strong>
-            </div>
-            <div>
-              <small>{{ t('plan.expected') }}</small
-              ><strong>{{ net(false) }}</strong>
+        <div class="calendar-paper">
+          <div class="calendar-sums engraved">
+            <CalendarMonth v-model="month" @today="today" />
+            <div class="plan-pair">
+              <div>
+                <small>{{ t('plan.cashflow') }}</small
+                ><strong>{{ net(true) }}</strong>
+              </div>
+              <div>
+                <small>{{ t('plan.expected') }}</small
+                ><strong>{{ net(false) }}</strong>
+              </div>
             </div>
           </div>
-          <div class="day-grid">
+          <div
+            :key="month"
+            ref="grid"
+            class="day-grid"
+            @touchstart.passive="startSwipe"
+            @touchcancel="start = undefined"
+            @touchend="endSwipe"
+            @keydown.page-up.prevent="stepMonth(-1, true)"
+            @keydown.page-down.prevent="stepMonth(1, true)"
+          >
             <span v-for="d in week" :key="d">{{ d }}</span>
             <button
               type="button"
@@ -350,9 +394,23 @@ function itemType(e: CalendarItem) {
   container-type: inline-size;
 }
 .calendar-sums {
-  padding: 18px;
-  background: #f2dfcb;
+  padding: 9px clamp(14px, 5cqi, 22px) 16px;
+  background: linear-gradient(120deg, #f9ebdc, var(--latte));
   color: #35251b;
+}
+.calendar-sums::before {
+  opacity: 0.16;
+  mask-image: linear-gradient(230deg, black, transparent 60%);
+}
+.calendar-sums .plan-pair {
+  margin-top: 9px;
+}
+.calendar-sums .plan-pair strong {
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+.calendar-sums :deep(button:focus-visible) {
+  outline-color: currentColor !important;
 }
 .dark .calendar-sums {
   color: #fff3e6;
@@ -360,22 +418,37 @@ function itemType(e: CalendarItem) {
 }
 .calendar-sums small {
   font-size: 13px;
+  font-weight: 530;
+}
+@container (width < 305px) {
+  .calendar-sums small {
+    font-size: 12px;
+  }
+  .calendar-sums .plan-pair {
+    gap: 8px;
+  }
+  .calendar-sums .plan-pair > div + div {
+    padding-left: 8px;
+  }
 }
 .day-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  margin: 12px 8px 8px;
-  gap: 3px 0;
+  margin: 10px 12px 8px;
+  gap: 2px 0;
   text-align: center;
+  touch-action: pan-y pinch-zoom;
 }
 .day-grid > span {
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
-  padding: 4px 0;
+  padding: 4px 0 6px;
 }
 .day-grid button {
-  border-radius: 15px;
+  border-radius: 50%;
+  width: min(100%, 44px);
+  justify-self: center;
   display: grid;
   align-content: center;
   gap: 3px;
@@ -383,6 +456,27 @@ function itemType(e: CalendarItem) {
   min-width: 0;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
+  transition:
+    color 0.15s,
+    background-color 0.15s,
+    box-shadow 0.15s,
+    scale 0.12s;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .day-grid {
+    animation: show-month 0.21s var(--ease-out);
+  }
+  @keyframes show-month {
+    from {
+      opacity: 0.5;
+      transform: translateY(5px);
+    }
+  }
+}
+@media (hover: hover) {
+  .day-grid button:hover:not([aria-pressed='true']) {
+    background: var(--subtle);
+  }
 }
 .day-grid button[aria-current] {
   background: var(--subtle);
@@ -449,5 +543,26 @@ i.planned {
   color: var(--muted);
   padding: 11px 4px 14px;
   border-top: 1px solid var(--line);
+}
+@media (max-width: 480px) and (max-height: 710px) {
+  .money-calendar {
+    padding-top: 12px;
+  }
+  .money-calendar :deep(.page-heading) {
+    margin-bottom: 12px;
+  }
+  .calendar-sums {
+    padding-block: 5px 12px;
+  }
+  .calendar-sums .plan-pair {
+    margin-top: 3px;
+  }
+  .day-grid {
+    row-gap: 0;
+    margin-block: 5px 4px;
+  }
+  .legend {
+    padding-block: 7px;
+  }
 }
 </style>

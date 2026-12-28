@@ -11,17 +11,30 @@
   bottom: var(--chat-bottom);
   width: var(--chat-size);
   height: var(--chat-size);
-  border-radius: 50%;
   display: grid;
   place-items: center;
-  background: var(--night, linear-gradient(140deg, #48372d, #1c1a18 80%));
-  color: var(--foil, #fffaf4);
-  box-shadow: inset 0 0 0 1px #f7debc66, 0 2px 4px #23160921, 0 7px 18px #23160933;
-  transition: opacity .16s, scale .15s, transform .2s var(--ease-out);
+  border: 0;
+  padding: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--accent, #2c211b);
+  --chat-glint: #b57431;
+  --chat-trim: #fffaf3;
+  box-shadow: none;
+  touch-action: manipulation;
+  transition: opacity .16s, scale .12s, color .16s;
 }
-.chat-button svg { width: 55%; height: 55% }
-.chat-button span { display: none }
-.chat-button:focus-visible { outline-offset: 3px }
+.dark .chat-button {
+  color: var(--foil, #fff4e8);
+  --chat-glint: #f4bd78;
+  --chat-trim: #261f1b;
+}
+.chat-button svg {
+  width: 44px;
+  height: 44px;
+  filter: drop-shadow(0 2px 2px #2d170c26);
+}
+.chat-button:focus-visible { outline-offset: -3px }
 .app-shell[inert] .chat-button { opacity: 0; pointer-events: none }
 
 .app-nav {
@@ -92,7 +105,8 @@
 .nav-create button:active > *, .nav-create button:active::before { transition-duration: .08s }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .nav-create button:hover:not(:active) { --key-depth: 5px }
-  .chat-button:hover { transform: translateY(-3px) }
+  .chat-button svg { transition: transform .18s var(--ease-out) }
+  .chat-button:hover svg { transform: translateY(-2px) }
 }
 @media (prefers-reduced-motion: no-preference) {
   .chat-button:enabled:active { scale: .94 }
@@ -117,37 +131,29 @@
 
 @media (max-width: 1050px) {
   :root {
-    --dock-height: 64px;
+    --dock-height: 56px;
     --dock-bottom: max(10px, var(--safe-bottom));
     --chat-edge: max(16px, var(--safe-side) + 10px, 4.5vw);
-    --chat-size: 46px;
-    --chat-gap: 16px;
+    --chat-size: 44px;
+    --chat-gap: 12px;
     --chat-bottom: calc(var(--dock-bottom) + var(--dock-height) + var(--chat-gap));
     --key-size: clamp(48px, 14.5vw, 62px);
-    --key-rise: 16px;
+    --key-rise: 15px;
   }
-  /* Only main scrolls. MinFan has its own row above the dock, outside the list. */
-  .app-shell > main:has(+ .chat-button) { box-shadow: 0 1px 0 var(--line) }
   .chat-button {
-    position: sticky;
-    right: auto;
-    flex: none;
-    align-self: flex-end;
-    margin: 10px var(--chat-edge) 0 0;
-    display: flex;
-    gap: 6px;
-    padding: 0 15px 0 12px;
-    align-items: center;
-    width: auto;
-    border-radius: 99px;
+    --float-over-content: 1;
+    translate: var(--shift-x) var(--shift-y);
   }
-  .chat-button span {
-    display: inline;
-    font: 700 14px/1 'Plus Jakarta Sans Variable', sans-serif;
-    letter-spacing: -.035em;
-    color: #fffaf4;
+  .chat-button svg { translate: var(--icon-x) 0; scale: var(--icon-scale) }
+  @media (prefers-reduced-motion: no-preference) {
+    .chat-button { transition: translate .19s var(--ease-out), opacity .16s, scale .12s }
+    .chat-button svg { transition: scale .17s var(--ease-out), translate .17s var(--ease-out), transform .18s var(--ease-out) }
   }
-  .chat-button svg { width: 24px; height: 24px }
+  /* Content can scroll beside the icon all the way to the dock. */
+  :root:not([data-keyboard]) .app-shell:not([data-screen^="transaction-"], [data-screen="receipt-scan"]) > main:has(+ .chat-button) {
+    padding-bottom: 8px;
+    scroll-padding-bottom: calc(var(--chat-size) + var(--chat-gap) + 8px);
+  }
 
   .app-nav {
     --dock-surface: var(--paper);
@@ -157,7 +163,7 @@
     flex: none;
     inset: auto;
     width: min(440px, 100% - 2 * var(--chat-edge));
-    margin: var(--chat-gap) auto var(--dock-bottom);
+    margin: 0 auto var(--dock-bottom);
   }
   .app-nav::before {
     content: '';
@@ -227,8 +233,6 @@
   :root {
     --dock-height: 50px;
     --dock-bottom: max(4px, var(--safe-bottom));
-    --chat-size: 44px;
-    --chat-gap: 10px;
     --key-rise: 8px;
     --key-size: 44px;
   }
@@ -239,18 +243,15 @@
 
 /* Short landscape windows keep the full scroll height and use the side gutters. */
 @media (min-width: 560px) and (max-width: 1050px) and (max-height: 510px) and (orientation: landscape) {
-  :root { --chat-edge: max(12px, var(--safe-side) + 6px) }
-  .app-nav { margin-top: 14px }
-  .chat-button {
-    position: fixed;
-    right: var(--chat-edge);
-    margin: 0;
-    width: var(--chat-size);
-    padding: 0;
-    justify-content: center;
+  :root {
+    --chat-edge: max(12px, var(--safe-side) + 6px);
+    --chat-size: 44px;
+    --chat-gap: 10px;
   }
-  .chat-button span { display: none }
-  :root:not([data-keyboard]) .app-shell:has(.chat-button):not([data-screen^="transaction-"], [data-screen="receipt-scan"]) {
-    & > main { padding-inline: 58px; box-shadow: none }
+  .chat-button { --float-over-content: 0; translate: none }
+  .chat-button svg { width: 38px; height: 38px }
+  :root:not([data-keyboard]) .app-shell:not([data-screen^="transaction-"], [data-screen="receipt-scan"]) > main:has(+ .chat-button) {
+    padding: 0 58px;
+    scroll-padding-bottom: 1rem;
   }
 }

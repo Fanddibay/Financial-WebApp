@@ -33,6 +33,49 @@ describe('Mobile planner', () => {
     cy.reload()
     cy.get('.plan-hero').should('contain.text', '••••••')
   })
+  it('jumps between years, cancels a pending year and returns to today', () => {
+    cy.viewport(319, 654)
+    cy.clock(new Date(2026, 11, 29, 12).getTime(), ['Date'])
+    cy.visit('/calendar')
+    cy.get(
+      '.plan-month, .calendar-period .lucide-chevron-left, .calendar-period .lucide-chevron-right',
+    ).should('not.exist')
+    cy.get('.period-trigger').click()
+    cy.get('.month-grid button').should('have.length', 12)
+    cy.get('.year-choice select').select('2028')
+    cy.get('.month-grid button').eq(1).click()
+    cy.get('.period-trigger').should('contain.text', 'Februari 2028').and('have.focus')
+    cy.get('.day-grid button').should('have.length', 29)
+    cy.get('.period-trigger').click()
+    cy.get('.year-choice select').select('2029')
+    cy.get('.sheet-close').click()
+    cy.get('.period-trigger').should('contain.text', 'Februari 2028')
+    cy.get('.today-button').click()
+    cy.get('.day-grid [aria-current="date"]').should('have.attr', 'aria-pressed', 'true')
+  })
+
+  it('changes months with horizontal swipes and keeps vertical gestures for scrolling', () => {
+    cy.clock(new Date(2026, 11, 29, 12).getTime(), ['Date'])
+    cy.visit('/calendar')
+    cy.get('.period-trigger').click()
+    cy.get('.year-choice select').select('2028')
+    cy.get('.month-grid button').last().click()
+    const swipe = (dx: number, dy: number) => {
+      cy.get('.day-grid')
+        .trigger('touchstart', { touches: [{ clientX: 160, clientY: 330, identifier: 1 }] })
+        .trigger('touchend', {
+          touches: [],
+          changedTouches: [{ clientX: 160 + dx, clientY: 330 + dy, identifier: 1 }],
+        })
+    }
+    swipe(-82, 156)
+    cy.get('.period-trigger').should('contain.text', 'Desember 2028')
+    swipe(-115, 7)
+    cy.get('.period-trigger').should('contain.text', 'Januari 2029')
+    swipe(115, 7)
+    cy.get('.period-trigger').should('contain.text', 'Desember 2028')
+  })
+
   it('records one installment, rejects excess, then settles through the calendar', () => {
     cy.get('.planner-links a').eq(1).click()
     cy.get('.add-debt').click()

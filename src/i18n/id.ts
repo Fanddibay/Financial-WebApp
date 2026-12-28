@@ -69,6 +69,7 @@ export default {
     debtTitle: 'Utang & piutang',
     calendar: 'Kalender',
     calendarTitle: 'Kalender keuangan',
+    year: 'Tahun',
     add: 'Tambah',
     newBudget: 'Atur anggaran',
     editBudget: 'Ubah anggaran',
