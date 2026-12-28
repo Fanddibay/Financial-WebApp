@@ -24,19 +24,20 @@ import { exportToCSV } from '@/utils/export'
 import { formatIDR } from '@/utils/currency'
 import { getCategoryIcon } from '@/utils/categoryIcons'
 import { MAIN_POCKET_ID } from '@/services/pocketService'
-import { DEFAULT_POCKET_COLOR } from '@/utils/pocketColors'
+import {
+  ChevronLeft,
+  Ellipsis,
+  Eye,
+  EyeOff,
+  Plus,
+  ArrowLeftRight,
+  Download,
+  ChevronRight,
+} from '@lucide/vue'
+import SegmentControl from '@/components/ui/SegmentControl.vue'
+import { DEFAULT_POCKET_COLOR, luminance } from '@/utils/pocketColors'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { useI18n } from 'vue-i18n'
-
-function luminance(hex: string): number {
-  const h = hex.replace(/^#/, '')
-  const n = parseInt(h.length === 3 ? h.replace(/(.)/g, '$1$1') : h.slice(0, 6), 16)
-  const r = ((n >> 16) & 255) / 255
-  const g = ((n >> 8) & 255) / 255
-  const b = (n & 255) / 255
-  const f = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))
-  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
-}
 
 const { t } = useI18n()
 const route = useRoute()
@@ -60,21 +61,32 @@ const balance = computed(() => {
   return txStore.pocketBalances[pocketId.value] ?? 0
 })
 
-const showBalance = ref(useProfileStore().profile.showBalance)
+const profile = useProfileStore()
+const showBalance = computed({
+  get: () => profile.profile.showBalance,
+  set: (showBalance: boolean) => profile.updateProfile({ showBalance }),
+})
 const activeTab = ref<'transactions' | 'overview'>('transactions')
 const showAddModal = ref(false)
-watch(() => paymentModalStore.closeAllModalsTrigger, () => {
-  showAddModal.value = false
-  showMoveModal.value = false
-  showActionMenu.value = false
-  showEditPocketModal.value = false
-  showDeletePocketModal.value = false
-  showExportJsonModal.value = false
-})
+watch(
+  () => paymentModalStore.closeAllModalsTrigger,
+  () => {
+    showAddModal.value = false
+    showMoveModal.value = false
+    showActionMenu.value = false
+    showEditPocketModal.value = false
+    showDeletePocketModal.value = false
+    showExportJsonModal.value = false
+  },
+)
 const showMoveModal = ref(false)
 const showDeleteConfirm = ref(false)
 const transactionToDelete = ref<string | null>(null)
-const deletingSplit = computed(() => txStore.transactions.find(tx => tx.id === transactionToDelete.value)?.referenceType === 'split')
+const deletingSplit = computed(
+  () =>
+    txStore.transactions.find((tx) => tx.id === transactionToDelete.value)?.referenceType ===
+    'split',
+)
 const showActionMenu = ref(false)
 const showEditPocketModal = ref(false)
 const showDeletePocketModal = ref(false)
@@ -93,18 +105,20 @@ const pocketTransactions = computed(() => {
   if (!id) return []
   return txStore.transactions
     .filter((tx) => {
-      if (tx.goalOnly || tx.type === 'income' && tx.goalId) return false
+      if (tx.goalOnly || (tx.type === 'income' && tx.goalId)) return false
       return tx.pocketId === id || tx.transferToPocketId === id
     })
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
 })
 
-const month = computed(()=>cashflow(forPeriod(pocketTransactions.value,'last30days')))
+const month = computed(() => cashflow(forPeriod(pocketTransactions.value, 'last30days')))
 const latestSeven = computed(() => pocketTransactions.value.slice(0, 7))
 
 const pocketNames = computed(() => {
   const map: Record<string, string> = {}
-  pocketStore.pockets.forEach((p) => { map[p.id] = p.name })
+  pocketStore.pockets.forEach((p) => {
+    map[p.id] = p.name
+  })
   return map
 })
 
@@ -121,18 +135,24 @@ const pocketTypeLabel = computed(() => {
   return t(`pocket.${key}`)
 })
 
-const headerBg = computed(() => pocket.value?.color && pocket.value.color !== DEFAULT_POCKET_COLOR
-  ? pocket.value.color : '#efddcb')
-const isDarkHeader = computed(() => luminance(headerBg.value) < 0.4)
+const headerBg = computed(() =>
+  pocket.value?.color && pocket.value.color !== DEFAULT_POCKET_COLOR
+    ? pocket.value.color
+    : '#efddcb',
+)
+const isDarkHeader = computed(() => luminance(headerBg.value) < 0.18)
 
-const pocketDisabled = computed(() =>
-  !!pocketId.value &&
-  isPocketDisabled(pocketId.value, pocketStore.pockets, tokenStore.isLicenseActive),
+const pocketDisabled = computed(
+  () =>
+    !!pocketId.value &&
+    isPocketDisabled(pocketId.value, pocketStore.pockets, tokenStore.isLicenseActive),
 )
 
 // Overview tab: categories from this pocket only (income + expense, exclude transfer)
 const overviewIncome = computed(() => pocketTransactions.value.filter((tx) => tx.type === 'income'))
-const overviewExpense = computed(() => pocketTransactions.value.filter((tx) => tx.type === 'expense'))
+const overviewExpense = computed(() =>
+  pocketTransactions.value.filter((tx) => tx.type === 'expense'),
+)
 
 const overviewIncomeByCategory = computed(() => {
   const m = new Map<string, { total: number; count: number }>()
@@ -163,10 +183,14 @@ const overviewAllCategories = computed(() => {
   const expenseLabel = `(${t('transaction.expenseLabel')})`
   const income = overviewIncomeByCategory.value.map((item) => ({
     ...item,
+    original: item.category,
+    direction: 'income',
     category: `${item.category} ${incomeLabel}`,
   }))
   const expense = overviewExpenseByCategory.value.map((item) => ({
     ...item,
+    original: item.category,
+    direction: 'expense',
     category: `${item.category} ${expenseLabel}`,
   }))
   return [...income, ...expense].sort((a, b) => b.total - a.total)
@@ -175,7 +199,14 @@ const overviewAllCategories = computed(() => {
 const overviewChartBalance = computed(() => balance.value)
 
 const chartColors = [
-  '#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16',
+  '#10b981',
+  '#3b82f6',
+  '#f59e0b',
+  '#ef4444',
+  '#8b5cf6',
+  '#ec4899',
+  '#06b6d4',
+  '#84cc16',
 ]
 
 function getCategoryColor(index: number) {
@@ -233,7 +264,7 @@ function handleDelete(id: string) {
 async function confirmDelete() {
   if (!transactionToDelete.value) return
 
-  const transaction = txStore.transactions.find(t => t.id === transactionToDelete.value)
+  const transaction = txStore.transactions.find((t) => t.id === transactionToDelete.value)
   const description = transaction?.description || 'Transaction'
 
   try {
@@ -249,10 +280,6 @@ async function confirmDelete() {
 
 function handleAddModalClose() {
   showAddModal.value = false
-}
-
-function handleMoveSuccess() {
-  txStore.fetchTransactions()
 }
 
 function handleEditPocketSaved(data: { name: string; icon: string; color: string }) {
@@ -296,8 +323,11 @@ onMounted(() => {
   <div class="detail-page space-y-6" :class="pocket ? 'pt-0' : 'pt-4'">
     <div v-if="!pocket" class="py-12 text-center text-slate-500 dark:text-slate-400">
       <p>{{ t('pocket.selectPocket') }}</p>
-      <button type="button" class="mt-4 rounded-lg bg-brand px-4 py-2 font-medium text-white hover:bg-brand-dark"
-        @click="router.push('/')">
+      <button
+        type="button"
+        class="mt-4 rounded-lg bg-brand px-4 py-2 font-medium text-white hover:bg-brand-dark"
+        @click="router.push('/')"
+      >
         {{ t('nav.home') }}
       </button>
     </div>
@@ -305,10 +335,14 @@ onMounted(() => {
     <!-- Disabled pocket (Basic, >2): direct URL / bookmark -->
     <div v-else-if="pocketDisabled" class="space-y-6">
       <header
-        class="sticky top-0 z-10 -mx-4 flex items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
-        <button type="button"
+        class="sticky top-0 z-10 -mx-4 flex items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-slate-700 dark:bg-slate-900/95"
+      >
+        <button
+          type="button"
           class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-          :aria-label="t('nav.back')" @click="goBack">
+          :aria-label="t('nav.back')"
+          @click="goBack"
+        >
           <font-awesome-icon :icon="['fas', 'chevron-left']" class="h-5 w-5" />
         </button>
         <h1 class="truncate text-xl font-semibold text-slate-900 dark:text-slate-100">
@@ -317,10 +351,12 @@ onMounted(() => {
       </header>
       <div class="flex flex-col items-center gap-6 py-8">
         <div
-          class="relative flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-600 dark:bg-amber-400/20 dark:text-amber-400">
+          class="relative flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-600 dark:bg-amber-400/20 dark:text-amber-400"
+        >
           <font-awesome-icon :icon="['fas', 'wallet']" class="h-9 w-9" />
           <span
-            class="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-slate-700 text-white dark:bg-slate-600">
+            class="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-slate-700 text-white dark:bg-slate-600"
+          >
             <font-awesome-icon :icon="['fas', 'lock']" class="h-3.5 w-3.5" />
           </span>
         </div>
@@ -339,177 +375,177 @@ onMounted(() => {
     </div>
 
     <template v-else>
-      <div class="flex flex-col">
-        <div class="flex shrink-0 flex-col gap-4 ">
-          <div class="wallet-detail engraved rounded-[22px] px-5 pb-6 pt-3 sm:px-7 sm:pb-7 sm:pt-5"
-            :style="{ backgroundColor: headerBg }" :class="{ inverted:isDarkHeader }">
-            <!-- Top row: Back | 3-dots -->
-            <div class="flex items-center justify-between">
-              <button type="button" :class="[
-                'flex h-10 w-10 items-center justify-center rounded-full transition',
-                isDarkHeader
-                  ? 'text-white/90 hover:bg-white/20 hover:text-white'
-                  : 'text-slate-600 hover:bg-black/10 hover:text-slate-900',
-              ]" :aria-label="t('nav.back')" @click="goBack">
-                <font-awesome-icon :icon="['fas', 'chevron-left']" class="h-5 w-5" />
+      <div class="account-view">
+        <div class="summary-area space-y-4">
+          <div
+            class="wallet-detail engraved"
+            :style="{ backgroundColor: headerBg }"
+            :class="{ inverted: isDarkHeader }"
+          >
+            <div class="nav-detail">
+              <button type="button" :aria-label="t('nav.back')" @click="goBack">
+                <ChevronLeft :size="22" />
               </button>
-              <button type="button" :class="[
-                'flex h-10 w-10 items-center justify-center rounded-full transition',
-                isDarkHeader
-                  ? 'text-white/90 hover:bg-white/20 hover:text-white'
-                  : 'text-slate-600 hover:bg-black/10 hover:text-slate-900',
-              ]" :aria-label="t('pocket.actionMenuTitle')" @click="showActionMenu = true">
-                <font-awesome-icon :icon="['fas', 'ellipsis-vertical']" class="h-5 w-5" />
+              <span>{{ pocketTypeLabel }}</span>
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                :aria-label="t('pocket.actionMenuTitle')"
+                @click="showActionMenu = true"
+              >
+                <Ellipsis :size="21" />
               </button>
             </div>
-
-            <!-- Pocket: icon + type + name + balance -->
-            <div class="mt-4 flex items-start gap-4">
-              <div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-3xl shadow-sm"
-                :class="isDarkHeader ? 'bg-white/20' : 'bg-white/90'">
-                {{ pocket.icon }}
-              </div>
-              <div class="min-w-0 flex-1">
-                <p :class="[
-                  'text-sm font-medium',
-                  isDarkHeader ? 'text-white/70' : 'text-slate-600',
-                ]">
-                  {{ pocketTypeLabel }}
-                </p>
-                <h1 :class="[
-                  'mt-0.5 truncate text-xl font-bold',
-                  isDarkHeader ? 'text-white' : 'text-slate-900',
-                ]">
-                  {{ pocket.type === 'main' && pocket.name === 'Main Pocket' ? t('pocket.mainPocket') : pocket.name }}
-                </h1>
-              </div>
+            <div class="wallet-name">
+              <span aria-hidden="true">{{ pocket.icon }}</span>
+              <h1>
+                {{
+                  pocket.type === 'main' && pocket.name === 'Main Pocket'
+                    ? t('pocket.mainPocket')
+                    : pocket.name
+                }}
+              </h1>
             </div>
-            <div class="mt-4 flex items-center gap-4">
-              <p :class="[
-                'min-w-0 flex-1 text-2xl font-bold tracking-tight',
-                isDarkHeader ? 'text-white' : 'text-slate-900',
-              ]">
-                {{ showBalance ? formatIDR(balance) : '••••••••' }}
+            <div class="balance-line">
+              <p :class="{ long: showBalance && Math.abs(balance) >= 1000000000 }">
+                {{ showBalance ? formatIDR(balance) : 'Rp ••••••' }}
               </p>
-              <button type="button" :class="[
-                'flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition',
-                isDarkHeader
-                  ? 'text-white/90 hover:bg-white/20 hover:text-white'
-                  : 'text-slate-600 hover:bg-black/10 hover:text-slate-900',
-              ]" :aria-label="showBalance ? t('home.hideBalance') : t('home.showBalance')"
-                @click="showBalance = !showBalance">
-                <font-awesome-icon :icon="['fas', showBalance ? 'eye' : 'eye-slash']" class="h-5 w-5" />
+              <button
+                type="button"
+                :aria-label="t(showBalance ? 'home.hideBalance' : 'home.showBalance')"
+                @click="showBalance = !showBalance"
+              >
+                <component :is="showBalance ? Eye : EyeOff" :size="20" />
               </button>
             </div>
-            <div v-if="showBalance" class="wallet-flow">
-              <span class="col-span-2 text-xs font-medium">{{ t('transactions.last30Days') }}</span>
-              <span>↙ {{ t('transaction.incomeLabel') }}<strong>{{ formatIDR(month.totalIncome) }}</strong></span>
-              <span>↗ {{ t('transaction.expenseLabel') }}<strong>{{ formatIDR(month.totalExpenses) }}</strong></span>
+            <div
+              v-if="showBalance"
+              class="wallet-flow"
+              :class="{ stack: Math.max(month.totalIncome, month.totalExpenses) >= 1000000000 }"
+            >
+              <span class="col-span-full text-xs font-medium">{{
+                t('transactions.last30Days')
+              }}</span>
+              <span
+                >↙ {{ t('transaction.incomeLabel')
+                }}<strong>{{ formatIDR(month.totalIncome) }}</strong></span
+              >
+              <span
+                >↗ {{ t('transaction.expenseLabel')
+                }}<strong>{{ formatIDR(month.totalExpenses) }}</strong></span
+              >
             </div>
           </div>
-
-          <!-- Action buttons: Add Transaction | Move Money | Export CSV -->
           <div class="wallet-actions grid grid-cols-3 gap-2">
-            <button type="button"
-              class="flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-slate-200 bg-white py-3 transition hover:border-brand/40 hover:bg-brand/5 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40"
-              @click="handleAddTransaction">
-              <font-awesome-icon :icon="['fas', 'plus']" class="h-5 w-5 text-brand" />
-              <span class="text-xs font-medium text-slate-700 dark:text-slate-300">{{ t('pocket.addTransaction')
-                }}</span>
+            <button type="button" @click="handleAddTransaction">
+              <Plus :size="20" />{{ t('funds.entry') }}
             </button>
-            <button type="button" :disabled="insufficientForMove"
-              class="flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-slate-200 bg-white py-3 transition hover:border-brand/40 hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-slate-200 disabled:hover:bg-white dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40 dark:disabled:hover:border-slate-700 dark:disabled:hover:bg-slate-800"
-              @click="handleMoveMoney">
-              <font-awesome-icon :icon="['fas', 'arrow-right-arrow-left']"
-                class="h-5 w-5 text-slate-600 dark:text-slate-400" />
-              <span class="text-xs font-medium text-slate-700 dark:text-slate-300">{{ t('pocket.moveMoney') }}</span>
+            <button type="button" :disabled="insufficientForMove" @click="handleMoveMoney">
+              <ArrowLeftRight :size="20" />{{ t('pocket.moveMoney') }}
             </button>
-            <button type="button"
-              class="flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-slate-200 bg-white py-3 transition hover:border-brand/40 hover:bg-brand/5 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40"
-              @click="handleExportCSV">
-              <font-awesome-icon :icon="['fas', 'file-excel']" class="h-5 w-5 text-slate-600 dark:text-slate-400" />
-              <span class="text-xs font-medium text-slate-700 dark:text-slate-300">{{ t('pocket.exportCSV') }}</span>
+            <button type="button" :disabled="!pocketTransactions.length" @click="handleExportCSV">
+              <Download :size="20" />{{ t('pocket.exportCSV') }}
             </button>
           </div>
-
-          <p v-if="insufficientForMove"
-            class="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
-            {{ t('pocket.moveMoneyInsufficientDesc') }}
+          <p v-if="insufficientForMove && showBalance" class="text-sm text-[var(--muted)]">
+            {{ t('funds.insufficient') }}
           </p>
-
-          <!-- Tabs -->
-          <div class="detail-tabs shrink-0">
-            <div class="flex gap-1">
-              <button type="button" :class="[
-                'flex-1 px-2 py-3 text-sm font-semibold transition',
-                activeTab === 'transactions'
-                  ? 'bg-slate-100 text-slate-900 dark:bg-slate-700 dark:text-slate-100'
-                  : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300',
-              ]" :aria-pressed="activeTab === 'transactions'" @click="activeTab = 'transactions'">
-                {{ t('pocket.tabTransactions') }}
-              </button>
-              <button type="button" :class="[
-                'flex-1 px-2 py-3 text-sm font-semibold transition',
-                activeTab === 'overview'
-                  ? 'bg-slate-100 text-slate-900 dark:bg-slate-700 dark:text-slate-100'
-                  : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300',
-              ]" :aria-pressed="activeTab === 'overview'" @click="activeTab = 'overview'">
-                {{ t('pocket.tabOverview') }}
-              </button>
-            </div>
-          </div>
         </div>
-
-        <!-- Scrollable tab content: extend to bottom nav; pb-24 so last items visible above nav -->
-        <div class="min-w-0 pt-4"
-          style="scroll-behavior: smooth; -webkit-overflow-scrolling: touch;">
+        <div class="min-w-0 space-y-4">
+          <SegmentControl
+            v-model="activeTab"
+            :label="t('pocket.title')"
+            :options="[
+              { value: 'transactions', label: t('pocket.tabTransactions') },
+              { value: 'overview', label: t('pocket.tabOverview') },
+            ]"
+          />
           <!-- Tab: Transactions -->
           <div v-show="activeTab === 'transactions'" class="space-y-4">
-            <div v-if="latestSeven.length === 0" class="py-8 text-center text-slate-500 dark:text-slate-400">
+            <div
+              v-if="latestSeven.length === 0"
+              class="py-8 text-center text-slate-500 dark:text-slate-400"
+            >
               <p>{{ t('transactions.noTransactions') }}</p>
             </div>
-            <div v-else class="space-y-3">
-              <TransactionCard v-for="tx in latestSeven" :key="tx.id" :transaction="tx" :hide-amount="!showBalance" :context-pocket-id="pocketId"
+            <div v-else class="activity-card">
+              <TransactionCard
+                flat
+                history-row
+                v-for="tx in latestSeven"
+                :key="tx.id"
+                :transaction="tx"
+                :hide-amount="!showBalance"
+                :context-pocket-id="pocketId"
                 :disable-transfer-navigation="true"
-                @edit="handleEdit" @delete="handleDelete" />
+                @edit="handleEdit"
+                @delete="handleDelete"
+              />
             </div>
-            <button v-if="pocketTransactions.length > 0" type="button"
-              class="w-full rounded-xl border-2 border-dashed border-slate-200 py-3 text-sm font-medium text-slate-600 transition hover:border-brand/40 hover:bg-brand/5 hover:text-brand dark:border-slate-600 dark:text-slate-400 dark:hover:border-brand/40"
-              @click="handleSeeAllTransactions">
+            <button
+              v-if="pocketTransactions.length > 0"
+              type="button"
+              class="see-more"
+              @click="handleSeeAllTransactions"
+            >
               {{ t('pocket.seeAllTransactions') }}
             </button>
           </div>
 
           <!-- Tab: Overview -->
           <div v-show="activeTab === 'overview'" class="space-y-6">
-            <div v-if="overviewAllCategories.length === 0" class="py-12 text-center text-slate-500 dark:text-slate-400">
-              <font-awesome-icon :icon="['fas', 'chart-pie']" class="mx-auto mb-3 block h-12 w-12 text-slate-400" />
+            <div
+              v-if="overviewAllCategories.length === 0"
+              class="py-12 text-center text-slate-500 dark:text-slate-400"
+            >
+              <font-awesome-icon
+                :icon="['fas', 'chart-pie']"
+                class="mx-auto mb-3 block h-12 w-12 text-slate-400"
+              />
               <p>{{ t('home.noTransactions') }}</p>
               <p class="mt-1 text-sm">{{ t('home.noTransactionsDesc') }}</p>
             </div>
             <template v-else>
               <div v-if="showBalance" class="card">
-                <ExpenseChart :transactions-by-category="overviewAllCategories"
-                  :all-categories-for-color-mapping="overviewAllCategories" :total-expenses="overviewChartBalance"
-                  :label="t('home.balance')" :is-negative="overviewChartBalance < 0" :is-expense="false" />
+                <ExpenseChart
+                  :transactions-by-category="overviewAllCategories"
+                  :all-categories-for-color-mapping="overviewAllCategories"
+                  :total-expenses="overviewChartBalance"
+                  :label="t('home.balance')"
+                  :is-negative="overviewChartBalance < 0"
+                  :is-expense="false"
+                />
               </div>
               <div class="space-y-3">
-                <p class="text-sm font-semibold text-slate-700 dark:text-slate-300">{{ t('home.categoryBreakdown') }}
+                <p class="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                  {{ t('home.categoryBreakdown') }}
                 </p>
-                <div class="grid grid-cols-2 gap-3">
-                  <div v-for="(item, index) in overviewAllCategories" :key="item.category"
-                    class="rounded-xl border-2 border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800/50">
-                    <div class="mb-2 h-1.5 w-full rounded-full" :style="{ backgroundColor: getCategoryColor(index) }" />
-                    <div class="flex items-center gap-1.5">
-                      <span class="text-sm">{{ getCategoryIconForDisplay(item.category) }}</span>
-                      <p class="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        {{ item.category }}
-                      </p>
-                    </div>
-                    <p class="mt-1 text-sm font-bold text-slate-900 dark:text-slate-100">
-                      {{ showBalance ? formatIDR(item.total) : '••••••' }}
-                    </p>
-                  </div>
+                <div class="activity-card">
+                  <button
+                    v-for="(item, index) in overviewAllCategories"
+                    :key="item.category"
+                    class="category"
+                    @click="
+                      router.push({
+                        path: '/transactions',
+                        query: { pocketId, type: item.direction },
+                        state: { category: item.original },
+                      })
+                    "
+                  >
+                    <i :style="{ backgroundColor: getCategoryColor(index) }" /><span
+                      >{{ getCategoryIconForDisplay(item.category) }} {{ item.original
+                      }}<small>{{
+                        t(
+                          item.direction === 'expense'
+                            ? 'transaction.expenseLabel'
+                            : 'transaction.incomeLabel',
+                        )
+                      }}</small></span
+                    >
+                    <strong>{{ showBalance ? formatIDR(item.total) : 'Rp ••••••' }}</strong
+                    ><ChevronRight :size="16" />
+                  </button>
                 </div>
               </div>
             </template>
@@ -518,26 +554,240 @@ onMounted(() => {
       </div>
     </template>
 
-    <AddTransactionModal :is-open="showAddModal" :locked-pocket-id="pocketId" @close="handleAddModalClose" />
+    <AddTransactionModal
+      :is-open="showAddModal"
+      :locked-pocket-id="pocketId"
+      @close="handleAddModalClose"
+    />
 
-    <MoveMoneyModal :is-open="showMoveModal" :pocket-id="pocket?.id ?? ''" :pocket-name="pocket?.name ?? ''"
-      :available-balance="balance" @close="showMoveModal = false" @success="handleMoveSuccess" />
+    <MoveMoneyModal
+      :is-open="showMoveModal"
+      :pocket-id="pocket?.id ?? ''"
+      :pocket-name="pocket?.name ?? ''"
+      :available-balance="balance"
+      @close="showMoveModal = false"
+      @create="router.push({ path: '/pockets', query: { tab: $event, create: '1' } })"
+    />
 
-    <PocketActionMenu :is-open="showActionMenu" :pocket="pocket" @close="showActionMenu = false"
-      @edit="showEditPocketModal = true" @download-json="showExportJsonModal = true"
-      @delete="showDeletePocketModal = true" />
+    <PocketActionMenu
+      :is-open="showActionMenu"
+      :pocket="pocket"
+      @close="showActionMenu = false"
+      @edit="showEditPocketModal = true"
+      @download-json="showExportJsonModal = true"
+      @delete="showDeletePocketModal = true"
+    />
 
-    <EditPocketModal :is-open="showEditPocketModal" :pocket="pocket" @close="showEditPocketModal = false"
-      @saved="handleEditPocketSaved" />
+    <EditPocketModal
+      :is-open="showEditPocketModal"
+      :pocket="pocket"
+      @close="showEditPocketModal = false"
+      @saved="handleEditPocketSaved"
+    />
 
-    <DeletePocketModal :is-open="showDeletePocketModal" :pocket="pocket" @close="showDeletePocketModal = false"
-      @confirm="handleDeletePocketConfirm" />
+    <DeletePocketModal
+      :is-open="showDeletePocketModal"
+      :pocket="pocket"
+      @close="showDeletePocketModal = false"
+      @confirm="handleDeletePocketConfirm"
+    />
 
-    <ExportPocketJsonModal :is-open="showExportJsonModal" :pocket="pocket" :pocket-transactions="pocketTransactions"
-      @close="showExportJsonModal = false" @success="handleExportJsonSuccess" @error="handleExportJsonError" />
+    <ExportPocketJsonModal
+      :is-open="showExportJsonModal"
+      :pocket="pocket"
+      :pocket-transactions="pocketTransactions"
+      @close="showExportJsonModal = false"
+      @success="handleExportJsonSuccess"
+      @error="handleExportJsonError"
+    />
 
-    <ConfirmModal :is-open="showDeleteConfirm" :title="t('home.deleteTransaction')"
-      :message="t(deletingSplit ? 'transactions.deleteLinkedSplit' : 'home.deleteTransactionConfirm')" :confirm-text="t('common.delete')" :cancel-text="t('common.cancel')"
-      variant="danger" :icon="['fas', 'trash']" @confirm="confirmDelete" @close="showDeleteConfirm = false" />
+    <ConfirmModal
+      :is-open="showDeleteConfirm"
+      :title="t('home.deleteTransaction')"
+      :message="
+        t(deletingSplit ? 'transactions.deleteLinkedSplit' : 'home.deleteTransactionConfirm')
+      "
+      :confirm-text="t('common.delete')"
+      :cancel-text="t('common.cancel')"
+      variant="danger"
+      :icon="['fas', 'trash']"
+      @confirm="confirmDelete"
+      @close="showDeleteConfirm = false"
+    />
   </div>
 </template>
+
+<style scoped>
+.account-view {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.wallet-detail {
+  border-radius: 25px;
+  padding: 14px 20px 20px;
+  color: #1c140e;
+  container-type: inline-size;
+}
+.wallet-detail.inverted {
+  color: #fff;
+}
+.wallet-detail::before {
+  mask-image: linear-gradient(248deg, #000, transparent 50%);
+}
+.nav-detail,
+.balance-line,
+.wallet-name,
+.wallet-detail button,
+.category,
+.wallet-actions button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.wallet-detail .nav-detail {
+  margin: 0 -5px;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 650;
+}
+.wallet-detail button {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  justify-content: center;
+  flex: none;
+}
+.wallet-name {
+  margin-top: 16px;
+}
+.wallet-name span {
+  background: #fff9;
+  border-radius: 14px;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 21px;
+}
+.wallet-name h1 {
+  font-size: 18px;
+  font-weight: 680;
+  line-height: 1.2;
+}
+.balance-line {
+  margin-top: 8px;
+  justify-content: space-between;
+}
+.wallet-detail .balance-line p.long {
+  font-size: clamp(16px, 6.5cqi, 24px);
+}
+.wallet-flow {
+  border-color: color-mix(in srgb, currentColor 24%, transparent);
+  row-gap: 10px;
+  margin-top: 12px;
+}
+.wallet-flow.stack {
+  grid-template-columns: 1fr;
+}
+.wallet-actions button {
+  flex-direction: column;
+  padding-block: 14px;
+  font-size: 13px;
+  font-weight: 620;
+  justify-content: center;
+}
+.wallet-actions button:not(:first-child),
+.activity-card,
+.see-more {
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.wallet-actions button:disabled {
+  color: var(--muted);
+  background: var(--subtle);
+  cursor: not-allowed;
+}
+.activity-card {
+  border-radius: 22px;
+  padding: 2px 14px;
+}
+.activity-card :deep(.tx-row) {
+  padding-inline: 0;
+  gap: 6px;
+}
+.activity-card :deep(.tx-price) {
+  margin-right: -10px;
+  gap: 0;
+}
+.activity-card :deep(.tx-row.price-below) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding-bottom: 5px;
+}
+.activity-card :deep(.price-below .tx-price) {
+  max-width: 100%;
+  justify-content: flex-end;
+}
+.activity-card :deep(.tx-symbol) {
+  height: 35px;
+  width: 35px;
+}
+.activity-card :deep(.tx-row .gap-3) {
+  gap: 7px;
+}
+.see-more {
+  width: 100%;
+  min-height: 46px;
+  border-radius: 24px;
+  font-size: 14px;
+  font-weight: 620;
+  color: var(--coffee);
+}
+.category {
+  text-align: left;
+  width: 100%;
+  padding: 13px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.category + .category {
+  border-top: 1px solid var(--line);
+}
+.category i {
+  width: 5px;
+  height: 32px;
+  flex: none;
+  border-radius: 5px;
+}
+.category span {
+  min-width: 0;
+  flex: 1;
+  font-weight: 640;
+}
+.category small {
+  display: block;
+  color: var(--muted);
+  font-weight: 500;
+}
+.category strong {
+  max-width: 46%;
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 840px) {
+  .detail-page:has(.account-view) {
+    max-width: 1040px;
+  }
+  .account-view {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
+    gap: 24px;
+  }
+  .summary-area {
+    position: sticky;
+    top: 12px;
+  }
+}
+</style>

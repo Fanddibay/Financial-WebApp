@@ -41,7 +41,11 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function sendMessage(content: string, context?: ChatContext | (() => Promise<ChatContext>)) {
+  async function sendMessage(
+    content: string,
+    context?: ChatContext | (() => Promise<ChatContext>),
+    requestConsent?: () => Promise<boolean>,
+  ) {
     const message = content.trim()
     if (!message || loading.value) return false
     loading.value = true
@@ -49,7 +53,7 @@ export const useChatStore = defineStore('chat', () => {
     addMessage('user', message)
     try {
       const data = typeof context === 'function' ? await context() : context
-      const response = await chatService.sendMessage(message, data)
+      const response = await chatService.sendMessage(message, data, requestConsent)
       addMessage('assistant', response, data?.report)
       return true
     } catch {

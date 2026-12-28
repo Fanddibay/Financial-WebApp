@@ -3,6 +3,7 @@
  * Handles collection, encryption, and restoration of app data
  */
 
+import { readPlans, validPlans, type Plan } from '@/services/planner'
 import { encryptData, decryptData } from './encryption'
 import {
   computeGoalPrincipal,
@@ -29,6 +30,7 @@ export interface ExportData {
   transactions: Transaction[]
   pockets: Pocket[]
   goals: Goal[]
+  plans: Plan[]
   splits: Split[]
   recurring: RecurringTransaction[]
   activity: Activity
@@ -46,6 +48,7 @@ export function collectAppData(): ExportData {
     transactions: readList(keys.transactions),
     pockets: readList(keys.pockets),
     goals: readList(keys.goals),
+    plans: readPlans(),
     splits: readList(keys.splits),
     recurring: readList(keys.recurring),
     activity: JSON.parse(localStorage.getItem(keys.activity) ?? '{}'),
@@ -218,6 +221,7 @@ async function decode(file: File, passphrase: string): Promise<ExportData> {
   const data: ExportData = {
     pockets: [],
     goals: [],
+    plans: [],
     splits: [],
     recurring: [],
     activity: {},
@@ -225,6 +229,7 @@ async function decode(file: File, passphrase: string): Promise<ExportData> {
   }
   for (const rows of [data.transactions, data.pockets, data.goals, data.splits, data.recurring])
     validateRows(rows)
+  requireValid(validPlans(data.plans) && (!data.exportType || !data.plans.length))
   if (data.exportType === 'pocket')
     requireValid(
       data.pockets.length === 1 &&
@@ -348,6 +353,7 @@ function planImport(data: ExportData) {
   const restore =
     !data.exportType &&
     !current.transactions.length &&
+    !current.plans.length &&
     !current.splits.length &&
     !current.recurring.length &&
     !current.goals.length &&
@@ -395,6 +401,15 @@ function planImport(data: ExportData) {
   )
   duplicates += data.transactions.length - incoming.length
   const transactions = merge(current.transactions, incoming)
+  // Two devices can create different IDs for the same monthly limit. Keep the local one.
+  const limits = new Set(
+    current.plans.filter((p) => p.kind === 'budget').map((p) => p.month + '|' + p.category),
+  )
+  const importedPlans = data.plans.filter(
+    (p) => p.kind !== 'budget' || !limits.has(p.month + '|' + p.category),
+  )
+  duplicates += data.plans.length - importedPlans.length
+  const plans = merge(current.plans, importedPlans)
   const splits = merge(current.splits, data.splits)
   const recurring = merge(current.recurring, data.recurring)
   const splitIds = new Set(splits.all.map((s) => s.id))
@@ -503,6 +518,7 @@ function planImport(data: ExportData) {
     [keys.pockets]: JSON.stringify(pockets.all),
     [keys.goals]: JSON.stringify(goals.all),
     [keys.transactions]: JSON.stringify(transactions.all),
+    ...(plans.count ? { [keys.plans]: JSON.stringify(plans.all) } : {}),
     [keys.splits]: JSON.stringify(splits.all),
     [keys.recurring]: JSON.stringify(recurring.all),
     [keys.activity]: JSON.stringify(activity),
@@ -540,6 +556,7 @@ function planImport(data: ExportData) {
       transactionCount: transactions.count,
       pocketCount: pockets.count,
       goalCount: goals.count,
+      planCount: plans.count,
       splitCount: splits.count,
       recurringCount: recurring.count,
       duplicates,

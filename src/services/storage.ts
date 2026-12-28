@@ -3,6 +3,7 @@ export const keys = {
   pockets: 'financial_tracker_pockets',
   goals: 'financial_tracker_goals',
   splits: 'financial_tracker_splits',
+  plans: 'financial_tracker_plans',
   recurring: 'financial_tracker_recurring',
   activity: 'financial_tracker_goal_investment_activity',
   profile: 'financial_tracker_profile',

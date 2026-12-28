@@ -28,6 +28,41 @@ beforeEach(() => {
 })
 
 describe('backup compatibility', () => {
+  it('restores planning records, skips duplicate limits and rejects an overpaid debt', async () => {
+    const budget = { id: 'b1', kind: 'budget', category: 'food', month: '2026-12', amount: 100 }
+    const debt = {
+      id: 'd1',
+      kind: 'debt',
+      direction: 'expense',
+      name: 'Ana',
+      note: '',
+      date: '2026-12-02',
+      amount: 100,
+      payments: [{ id: 'p', date: '2026-11-20', amount: 25 }],
+    }
+    const event = {
+      id: 'e1',
+      kind: 'event',
+      direction: 'income',
+      name: 'Bonus',
+      date: '2026-12-02',
+      amount: 50,
+      done: false,
+    }
+    const backup = { ...collectAppData(), plans: [budget, debt, event] }
+    const file = await encrypt(backup)
+    expect((await importData(file, pass)).planCount).toBe(3)
+    expect(collectAppData().plans).toEqual(backup.plans)
+    const changed = await encrypt({
+      ...backup,
+      plans: [{ ...budget, id: 'b2', amount: 50 }, debt, event],
+    })
+    expect((await importData(changed, pass)).planCount).toBe(0)
+    const invalid = await encrypt({ ...backup, plans: [{ ...debt, amount: 5 }] })
+    await expect(importData(invalid, pass)).rejects.toThrow()
+    expect(collectAppData().plans).toEqual(backup.plans)
+  })
+
   it('restores the linked negative split and counts later income only once', async () => {
     const { computePocketBalances } = await import('@/services/transactionService')
     const bill = await splitService.create(

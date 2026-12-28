@@ -24,8 +24,10 @@ function monthlyDate(start: string, year: number, month: number) {
 }
 
 export function isDueToday(item: RecurringTransaction): boolean {
-  const now = new Date()
-  const today = localDate(now)
+  return isScheduledOn(item, localDate())
+}
+
+export function isScheduledOn(item: RecurringTransaction, today: string): boolean {
   if (
     !item.is_active ||
     !isBookDate(item.start_date) ||
@@ -34,6 +36,7 @@ export function isDueToday(item: RecurringTransaction): boolean {
   )
     return false
   if (item.frequency === 'monthly') {
+    const now = new Date(today+'T12:00:00')
     return monthlyDate(item.start_date, now.getFullYear(), now.getMonth()) === today
   }
   const interval =

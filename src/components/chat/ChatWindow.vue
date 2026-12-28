@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowUp, ArrowUpRight, ChartNoAxesColumn, Check, Copy, Lightbulb, Sparkles, Target, Trash2, Wallet, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { useDialogFocus } from '@/composables/useDialogFocus'
@@ -28,6 +28,17 @@ const thread = ref<HTMLElement>()
 const input = ref<HTMLTextAreaElement>()
 const draft = ref('')
 const sheet = ref<'suggestions' | 'clear' | 'limit'>()
+const pendingConsent = ref<((allowed: boolean) => void) | null>(null)
+function requestConsent() {
+  if (!chat.isOpen || !panel.value?.isConnected || pendingConsent.value) return Promise.resolve(false)
+  return new Promise<boolean>((resolve) => { pendingConsent.value = resolve })
+}
+function resolveConsent(allowed = false) {
+  const resolve = pendingConsent.value
+  pendingConsent.value = null
+  resolve?.(allowed && chat.isOpen)
+}
+onBeforeUnmount(() => resolveConsent())
 const promptSearch = ref('')
 const suggestions = computed(() => Array.from({length:8},(_,i)=>t('chat.suggestions.question'+(i+1)))
   .filter(prompt=>prompt.toLowerCase().includes(promptSearch.value.trim().toLowerCase())))
@@ -87,7 +98,7 @@ function scrollLatest(animate = false) {
 
 watch(() => chat.isOpen, async open => {
   sheet.value = undefined
-  if (!open) return
+  if (!open) return resolveConsent()
   goals.fetchGoals()
   await nextTick()
   resize()
@@ -113,7 +124,7 @@ async function send(question?: string) {
   }
   sheet.value = undefined
   if (!question) draft.value = ''
-  const response = chat.sendMessage(message, () => context(message))
+  const response = chat.sendMessage(message, () => context(message), requestConsent)
   await nextTick()
   resize()
   scrollLatest()
@@ -159,7 +170,7 @@ function upgrade() {
             <p class="text-xs text-[var(--muted)]">{{ t('chat.headerSubtitle') }}</p>
           </div>
           <button v-if="hasConversation" class="chat-icon" :aria-label="t('chat.clearHistoryTitle')" :disabled="chat.loading" @click="sheet = 'clear'"><Trash2 :size="18" /></button>
-          <button class="chat-icon bg-[var(--subtle)]" :aria-label="t('common.close')" @click="chat.closeChat"><X :size="20" /></button>
+          <button class="chat-icon sheet-close" :aria-label="t('common.close')" @click="chat.closeChat"><X :size="20" /></button>
         </header>
         <div ref="thread" class="thread relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
           <div v-if="!hasConversation" class="welcome-chat">
@@ -229,6 +240,9 @@ function upgrade() {
     </div>
   </Transition>
 
+  <ConfirmModal :is-open="!!pendingConsent" :title="t('chat.consentTitle')" :message="t('chat.consentBody')"
+    :confirm-text="t('chat.sendOnce')" :cancel-text="t('chat.stayLocal')" variant="info" :icon="['fas', 'circle-info']"
+    @confirm="resolveConsent(true)" @close="resolveConsent()" />
   <ConfirmModal :is-open="sheet === 'clear'" :title="t('chat.clearHistoryTitle')" :message="t('chat.clearHistoryMessage')"
     :confirm-text="t('chat.clearHistoryConfirm')" :cancel-text="t('common.cancel')" variant="danger" :icon="['fas', 'trash']"
     @confirm="chat.clearHistory(); copied = ''; copyFailed = false" @close="sheet = undefined" />
@@ -254,10 +268,13 @@ function upgrade() {
 
 <style scoped>
 .chat-veil { position: fixed; inset: 0; z-index: 49; background: #17100b24 }
+.chat-panel header {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--latte) 15%, var(--paper)), var(--paper) 74%);
+}
 .chat-panel {
   position: absolute; right: var(--page-edge); top: calc(var(--bar) + var(--safe-top) + 10px);
   width: min(430px, 96vw); height: min(690px, calc(100dvh - var(--bar) - var(--safe-top) - 24px));
-  background: var(--paper); border-radius: 26px; box-shadow: 0 12px 56px #2515052b; outline: none;
+  background: var(--paper); border-radius: 28px; box-shadow: 0 26px 90px #180e083d; outline: none;
 }
 .minfan-symbol, .spark, .chat-icon, .question > span:first-child:not(.flex-1) {
   display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 50%;

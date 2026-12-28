@@ -28,7 +28,7 @@ function getStoredAvatar(): string {
   }
 }
 
-function setStoredAvatar(value: string) {
+function setStoredAvatar(value: string): boolean {
   try {
     if (value) {
       localStorage.setItem(AVATAR_STORAGE_KEY, value)
@@ -36,8 +36,9 @@ function setStoredAvatar(value: string) {
       localStorage.removeItem(AVATAR_STORAGE_KEY)
     }
   } catch {
-    // Ignore storage errors
+    return false
   }
+  return true
 }
 
 export const useProfileStore = defineStore('profile', () => {
@@ -77,11 +78,10 @@ export const useProfileStore = defineStore('profile', () => {
   const profile = ref<Profile>(getInitialProfile())
 
   function updateProfile(updates: Partial<Profile>) {
+    if (updates.avatar !== undefined && !setStoredAvatar(updates.avatar)) return false
     profile.value = { ...profile.value, ...updates }
-    if (updates.avatar !== undefined) {
-      setStoredAvatar(updates.avatar)
-    }
     saveProfile()
+    return true
   }
 
   // Persist only name/phone/notifications; never avatar (so export stays clean).

@@ -4,6 +4,7 @@ import { useProfileStore } from '@/stores/profile'
 import { useThemeStore } from '@/stores/theme'
 import { useTransactionStore } from '@/stores/transaction'
 import { usePocketStore } from '@/stores/pocket'
+import { useToastStore } from '@/stores/toast'
 import { useTokenStore } from '@/stores/token'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -47,11 +48,7 @@ const importFile = ref<File | null>(null)
 const importPassphrase = ref('')
 const isLoading = ref(false)
 
-// Notifications (toast for license etc.)
-const notification = ref<{
-    type: 'success' | 'error' | null
-    message: string
-}>({ type: null, message: '' })
+const toast = useToastStore()
 
 // Token Management
 const licenseTokenInput = ref('')
@@ -196,10 +193,7 @@ function getInitials(name: string): string {
 }
 
 function showNotification(type: 'success' | 'error', message: string) {
-    notification.value = { type, message }
-    setTimeout(() => {
-        notification.value = { type: null, message: '' }
-    }, 5000)
+    toast.showToast(message, type, 5000)
 }
 
 function handleExportSuccess(message: string) {
@@ -297,17 +291,10 @@ function handleLanguageChange(newLocale: 'id' | 'en') {
         <!-- Profile Info -->
         <BaseCard>
             <div class="space-y-6">
-                <!-- Avatar Section: only editable when Edit Profile is active -->
                 <div class="flex flex-col items-center gap-4">
-                    <!-- View mode: avatar is display-only, no edit icon -->
-                    <div v-if="!isEditing" class="text-xl font-semibold text-slate-900 dark:text-slate-100">
-                        <span v-if="!avatarUrl">{{ getInitials(displayName) }}</span>
-                        <img v-else :src="avatarUrl" alt="Avatar" class="h-full w-full object-cover" />
-                    </div>
-                    <!-- Edit mode: avatar is clickable with clear pencil icon (badge on top, slightly out to the right) -->
-                    <button v-else type="button"
-                        class="relative flex h-24 w-24 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-brand-dark text-3xl font-bold text-white shadow-lg ring-2 ring-brand/30 transition hover:ring-brand/50 focus:outline-none focus:ring-2 focus:ring-brand"
-                        aria-label="Change avatar" @click="showAvatarPicker = true">
+                    <button type="button"
+                        class="relative flex h-24 w-24 shrink-0 items-center justify-center rounded-full bg-brand-light text-3xl font-bold text-[#462d1e] shadow-sm ring-2 ring-white"
+                        :aria-label="t('mobile.avatar')" aria-haspopup="dialog" @click="showAvatarPicker = true">
                         <span class="absolute inset-0 overflow-hidden rounded-full">
                             <span v-if="!avatarUrl">{{ getInitials(displayName) }}</span>
                             <img v-else :src="avatarUrl" alt="Avatar" class="h-full w-full object-cover" />
@@ -824,31 +811,6 @@ function handleLanguageChange(newLocale: 'id' | 'en') {
 
 
 
-        <!-- Notification Toast (Teleport ke body agar z-index di atas bottom nav) -->
-        <Teleport to="body">
-            <Transition enter-active-class="transition-all duration-300 ease-out" enter-from-class="opacity-0 translate-y-2"
-                enter-to-class="opacity-100 translate-y-0" leave-active-class="transition-all duration-200 ease-in"
-                leave-from-class="opacity-100 translate-y-0" leave-to-class="opacity-0 translate-y-2">
-                <div v-if="notification.type" :class="[
-                    'fixed bottom-24 left-5 right-20 rounded-xl border px-4 py-3 shadow-lg',
-                    notification.type === 'success'
-                        ? 'bg-green-50 text-green-800 border border-green-200 dark:bg-green-900/20 dark:text-green-300 dark:border-green-800'
-                        : 'bg-red-50 text-red-800 border border-red-200 dark:bg-red-900/20 dark:text-red-300 dark:border-red-800',
-                ]" style="z-index: 2147483647">
-                    <div class="flex items-center gap-3">
-                        <font-awesome-icon
-                            :icon="['fas', notification.type === 'success' ? 'check-circle' : 'exclamation-triangle']"
-                            :class="[
-                                'text-lg',
-                                notification.type === 'success'
-                                    ? 'text-green-600 dark:text-green-400'
-                                    : 'text-red-600 dark:text-red-400',
-                            ]" />
-                        <p class="text-sm font-medium">{{ notification.message }}</p>
-                    </div>
-                </div>
-            </Transition>
-        </Teleport>
 
         <!-- Modals -->
         <ExportModal :is-open="showExportModal" @close="showExportModal = false" @success="handleExportSuccess"

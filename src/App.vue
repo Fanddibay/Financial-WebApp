@@ -5,6 +5,7 @@ import { useKeyboardViewport } from '@/composables/useKeyboardViewport'
 import { usePageMotion } from '@/composables/usePageMotion'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import { useRecurringStore } from '@/stores/recurring'
+import { usePlannerStore } from '@/stores/planner'
 import { useToastStore } from '@/stores/toast'
 import { useI18n } from 'vue-i18n'
 import BottomNav from '@/components/navigation/BottomNav.vue'
@@ -27,6 +28,7 @@ watch(locale, value => { document.documentElement.lang = value }, { immediate: t
 
 async function processRecurring() {
   if (route.path.startsWith('/admin')) return
+  usePlannerStore().refresh()
   try {
     const result = await recurringStore.processDueItems((name) => {
       toast.success(t('recurring.generatedToast', { name }), 4000)

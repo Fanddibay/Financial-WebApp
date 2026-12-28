@@ -1,7 +1,7 @@
 .overview {
   display: grid;
   grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr);
-  grid-template-areas: "greeting quick" "balance weekly" "recent goals";
+  grid-template-areas: "greeting quick" "balance weekly" "planner planner" "recent goals";
   gap: 22px;
   align-items: start;
   padding-block: 35px calc(52px + var(--safe-bottom));
@@ -173,7 +173,7 @@
   .overview {
     max-width: 610px;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'greeting' 'balance' 'quick' 'recent' 'weekly' 'goals';
+    grid-template-areas: 'greeting' 'balance' 'quick' 'planner' 'recent' 'weekly' 'goals';
   }
   .welcome p:first-child { font-size: 25px }
   .welcome p + p { font-size: 13px }

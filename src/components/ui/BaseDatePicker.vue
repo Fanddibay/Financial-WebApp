@@ -5,7 +5,7 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { useDialogFocus } from '@/composables/useDialogFocus'
 import { useI18n } from 'vue-i18n'
 const { locale, t } = useI18n()
-const dateLocale = computed(() => locale.value === 'id' ? 'id-ID' : 'en-US')
+const dateLocale = computed(() => (locale.value === 'id' ? 'id-ID' : 'en-US'))
 const uid = useId()
 
 interface Props {
@@ -106,10 +106,16 @@ const calendarDays = computed(() => {
   return days
 })
 
-const weekDays = computed(() => Array.from({ length: 7 }, (_, i) =>
-  new Date(2024, 8, i + 1).toLocaleDateString(dateLocale.value, { weekday: 'short' })))
-const monthNames = computed(() => Array.from({ length: 12 }, (_, i) =>
-  new Date(2024, i, 1).toLocaleDateString(dateLocale.value, { month: 'long' })))
+const weekDays = computed(() =>
+  Array.from({ length: 7 }, (_, i) =>
+    new Date(2024, 8, i + 1).toLocaleDateString(dateLocale.value, { weekday: 'short' }),
+  ),
+)
+const monthNames = computed(() =>
+  Array.from({ length: 12 }, (_, i) =>
+    new Date(2024, i, 1).toLocaleDateString(dateLocale.value, { month: 'long' }),
+  ),
+)
 
 // Year picker calculations
 const currentYear = computed(() => year.value)
@@ -198,11 +204,14 @@ function isDisabled(date: Date | null): boolean {
 }
 
 // Sync current month with selected date
-watch(() => props.modelValue, (newValue) => {
-  if (newValue && !isOpen.value) {
-    currentMonth.value = parseDateString(newValue)
-  }
-})
+watch(
+  () => props.modelValue,
+  (newValue) => {
+    if (newValue && !isOpen.value) {
+      currentMonth.value = parseDateString(newValue)
+    }
+  },
+)
 
 function toggleCalendar() {
   isOpen.value = !isOpen.value
@@ -253,7 +262,9 @@ function isCurrentYear(yr: number): boolean {
 
 function isSelectedMonth(monthIndex: number): boolean {
   if (!selectedDate.value) return false
-  return monthIndex === selectedDate.value.getMonth() && year.value === selectedDate.value.getFullYear()
+  return (
+    monthIndex === selectedDate.value.getMonth() && year.value === selectedDate.value.getFullYear()
+  )
 }
 
 function isSelectedYear(yr: number): boolean {
@@ -268,68 +279,128 @@ function handleOutsideClick(e: MouseEvent) {
   }
 }
 
-const dialog = useDialogFocus(() => isOpen.value, () => { isOpen.value = false })
+const dialog = useDialogFocus(
+  () => isOpen.value,
+  () => {
+    isOpen.value = false
+  },
+)
 </script>
 
 <template>
   <div class="datepicker-container relative space-y-1.5">
-    <label v-if="label" :for="id || uid" class="block text-sm font-medium text-slate-700 dark:text-slate-300">
+    <label
+      v-if="label"
+      :for="id || uid"
+      class="block text-sm font-medium text-slate-700 dark:text-slate-300"
+    >
       {{ label }}
     </label>
 
     <!-- Input Field -->
     <div class="relative">
-      <input :id="id || uid" :aria-invalid="!!error" :aria-describedby="error ? uid + '-error' : undefined" :value="displayValue" readonly @click="toggleCalendar" @keydown.enter="toggleCalendar" :class="[
-        'w-full cursor-pointer min-h-12 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 pr-10 text-slate-900 transition focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100',
-        error ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : '',
-      ]" :placeholder="t('transaction.date')" aria-haspopup="dialog" />
-      <button type="button" :aria-label="label || t('transaction.date')" :aria-expanded="isOpen" @click="toggleCalendar"
-        class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300">
+      <input
+        :id="id || uid"
+        :aria-invalid="!!error"
+        :aria-describedby="error ? uid + '-error' : undefined"
+        :value="displayValue"
+        readonly
+        @click="toggleCalendar"
+        @keydown.enter="toggleCalendar"
+        :class="[
+          'w-full cursor-pointer min-h-12 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 pr-10 text-slate-900 transition focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100',
+          error ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : '',
+        ]"
+        :placeholder="t('transaction.date')"
+        aria-haspopup="dialog"
+      />
+      <button
+        type="button"
+        :aria-label="label || t('transaction.date')"
+        :aria-expanded="isOpen"
+        @click="toggleCalendar"
+        class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300"
+      >
         <font-awesome-icon :icon="['fas', 'calendar']" />
       </button>
     </div>
 
     <!-- Calendar Popup -->
     <Teleport to="body">
-      <Transition enter-active-class="transition-opacity duration-200" enter-from-class="opacity-0"
-        enter-to-class="opacity-100" leave-active-class="transition-opacity duration-200" leave-from-class="opacity-100"
-        leave-to-class="opacity-0">
+      <Transition
+        enter-active-class="transition-opacity duration-200"
+        enter-from-class="opacity-0"
+        enter-to-class="opacity-100"
+        leave-active-class="transition-opacity duration-200"
+        leave-from-class="opacity-100"
+        leave-to-class="opacity-0"
+      >
         <div v-if="isOpen" class="dialog-overlay fixed inset-0 z-[250]" @click="handleOutsideClick">
-          <div ref="dialog" role="dialog" aria-modal="true" tabindex="-1" :aria-label="label || t('transaction.date')"
+          <div
+            ref="dialog"
+            role="dialog"
+            aria-modal="true"
+            tabindex="-1"
+            :aria-label="label || t('transaction.date')"
             class="calendar absolute left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-800"
-            style="width: min(96vw, 360px); max-height: 90dvh; overflow-y: auto;" @click.stop>
+            style="
+              width: min(96vw, 370px);
+              max-height: min(90dvh, calc(100dvh - var(--safe-top) - var(--safe-bottom)));
+              overflow-y: auto;
+            "
+            @click.stop
+          >
             <!-- Calendar Header -->
-            <div class="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
-              <button v-if="viewMode === 'calendar'" type="button" :aria-label="t('common.previous')" @click="previousMonth"
-                class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20">
+            <div
+              class="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700"
+            >
+              <button
+                v-if="viewMode === 'calendar'"
+                type="button"
+                :aria-label="t('common.previous')"
+                @click="previousMonth"
+                class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--paper)] text-[var(--coffee)] transition hover:bg-[var(--line)]"
+              >
                 <font-awesome-icon :icon="['fas', 'chevron-left']" class="h-4 w-4" />
               </button>
-              <button v-else-if="viewMode === 'month'" type="button" :aria-label="t('nav.back')" @click="viewMode = 'calendar'"
-                class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20">
+              <button
+                v-else-if="viewMode === 'month'"
+                type="button"
+                :aria-label="t('nav.back')"
+                @click="viewMode = 'calendar'"
+                class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--paper)] text-[var(--coffee)] transition hover:bg-[var(--line)]"
+              >
                 <font-awesome-icon :icon="['fas', 'chevron-left']" class="h-4 w-4" />
               </button>
-              <button v-else type="button" :aria-label="t('common.previous')" @click="previousYearRange"
-                class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20">
+              <button
+                v-else
+                type="button"
+                :aria-label="t('common.previous')"
+                @click="previousYearRange"
+                class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--paper)] text-[var(--coffee)] transition hover:bg-[var(--line)]"
+              >
                 <font-awesome-icon :icon="['fas', 'chevron-left']" class="h-4 w-4" />
               </button>
 
               <div class="flex items-center gap-2">
                 <!-- Calendar View -->
                 <div v-if="viewMode === 'calendar'" class="flex items-center gap-2">
-                  <button type="button" @click="showMonthPicker"
-                    class="font-semibold text-slate-900 transition hover:text-brand dark:text-slate-100">
+                  <button
+                    type="button"
+                    @click="showMonthPicker"
+                    class="font-semibold text-slate-900 transition hover:text-brand dark:text-slate-100"
+                  >
                     {{ monthName }}
-                  </button>
-                  <button type="button" @click="goToToday"
-                    class="rounded-lg px-2 py-1 text-xs text-brand hover:bg-brand/10 dark:hover:bg-brand/20">
-                    {{ t('transactions.today') }}
                   </button>
                 </div>
 
                 <!-- Month View -->
                 <div v-else-if="viewMode === 'month'" class="flex items-center gap-2">
-                  <button type="button" @click="showYearPicker"
-                    class="font-semibold text-slate-900 transition hover:text-brand dark:text-slate-100">
+                  <button
+                    type="button"
+                    @click="showYearPicker"
+                    class="font-semibold text-slate-900 transition hover:text-brand dark:text-slate-100"
+                  >
                     {{ year }}
                   </button>
                 </div>
@@ -342,16 +413,34 @@ const dialog = useDialogFocus(() => isOpen.value, () => { isOpen.value = false }
                 </div>
               </div>
 
-              <button v-if="viewMode === 'calendar'" type="button" :aria-label="t('common.next')" @click="nextMonth"
-                class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20">
+              <button
+                v-if="viewMode === 'calendar'"
+                type="button"
+                :aria-label="t('common.next')"
+                @click="nextMonth"
+                class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--paper)] text-[var(--coffee)] transition hover:bg-[var(--line)]"
+              >
                 <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-4 w-4" />
               </button>
-              <button v-else-if="viewMode === 'month'" type="button" :aria-label="t('nav.back')" @click="viewMode = 'calendar'"
-                class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20 opacity-0 pointer-events-none">
+              <button
+                v-else-if="viewMode === 'month'"
+                type="button"
+                :aria-label="t('nav.back')"
+                @click="viewMode = 'calendar'"
+                tabindex="-1"
+                disabled
+                aria-hidden="true"
+                class="h-11 w-11 invisible"
+              >
                 <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-4 w-4" />
               </button>
-              <button v-else type="button" :aria-label="t('common.next')" @click="nextYearRange"
-                class="flex h-8 w-8 items-center justify-center rounded-lg text-brand transition hover:bg-brand/10 dark:text-brand dark:hover:bg-brand/20">
+              <button
+                v-else
+                type="button"
+                :aria-label="t('common.next')"
+                @click="nextYearRange"
+                class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--paper)] text-[var(--coffee)] transition hover:bg-[var(--line)]"
+              >
                 <font-awesome-icon :icon="['fas', 'chevron-right']" class="h-4 w-4" />
               </button>
             </div>
@@ -359,18 +448,32 @@ const dialog = useDialogFocus(() => isOpen.value, () => { isOpen.value = false }
             <!-- Calendar View -->
             <div v-if="viewMode === 'calendar'">
               <!-- Week Days Header -->
-              <div class="grid grid-cols-7 gap-1 border-b border-slate-200 px-2 py-2 dark:border-slate-700">
-                <div v-for="day in weekDays" :key="day"
-                  class="text-center text-xs font-medium text-slate-500 dark:text-slate-400">
+              <div
+                class="grid grid-cols-7 border-b border-slate-200 px-2 py-2 dark:border-slate-700"
+              >
+                <div
+                  v-for="day in weekDays"
+                  :key="day"
+                  class="text-center text-xs font-medium text-slate-500 dark:text-slate-400"
+                >
                   {{ day }}
                 </div>
               </div>
 
               <!-- Calendar Days -->
-              <div class="grid grid-cols-7 gap-1 p-2">
-                <button v-for="(date, index) in calendarDays" :key="index" type="button" @click="selectDate(date)"
-                  :disabled="isDisabled(date)" :class="[
-                    'flex h-9 items-center justify-center rounded-lg text-sm transition',
+              <div class="grid grid-cols-7 gap-y-0.5 p-2">
+                <button
+                  v-for="(date, index) in calendarDays"
+                  :key="index"
+                  type="button"
+                  @click="selectDate(date)"
+                  :aria-hidden="!date || undefined"
+                  :aria-label="date?.toLocaleDateString(dateLocale, { dateStyle: 'full' })"
+                  :aria-pressed="isSelected(date)"
+                  :aria-current="isToday(date) ? 'date' : undefined"
+                  :disabled="isDisabled(date)"
+                  :class="[
+                    'mx-auto flex w-full max-w-11 min-h-11 items-center justify-center rounded-full text-sm transition',
                     date
                       ? isSelected(date)
                         ? 'bg-brand text-white'
@@ -380,7 +483,8 @@ const dialog = useDialogFocus(() => isOpen.value, () => { isOpen.value = false }
                             ? 'cursor-not-allowed text-slate-300 dark:text-slate-600'
                             : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
                       : 'cursor-default',
-                  ]">
+                  ]"
+                >
                   {{ date ? date.getDate() : '' }}
                 </button>
               </div>
@@ -388,30 +492,58 @@ const dialog = useDialogFocus(() => isOpen.value, () => { isOpen.value = false }
 
             <!-- Month Picker View -->
             <div v-else-if="viewMode === 'month'" class="grid grid-cols-3 gap-2 p-4">
-              <button v-for="(monthName, monthIndex) in monthNames" :key="monthIndex" type="button"
-                @click="selectMonth(monthIndex)" :class="[
-                  'rounded-lg px-3 py-2 text-sm font-medium transition',
+              <button
+                v-for="(monthName, monthIndex) in monthNames"
+                :key="monthIndex"
+                type="button"
+                @click="selectMonth(monthIndex)"
+                :class="[
+                  'min-h-11 rounded-xl px-1 py-2 text-sm font-medium transition',
                   isSelectedMonth(monthIndex)
                     ? 'bg-brand text-white'
                     : isCurrentMonth(monthIndex)
                       ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-900 dark:text-slate-100'
                       : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700',
-                ]">
+                ]"
+              >
                 {{ monthName }}
               </button>
             </div>
 
             <!-- Year Picker View -->
-            <div v-else class="grid grid-cols-4 gap-2 p-4 max-h-64 overflow-y-auto">
-              <button v-for="yr in yearRange" :key="yr" type="button" @click="selectYear(yr)" :class="[
-                'rounded-lg px-3 py-2 text-sm font-medium transition',
-                isSelectedYear(yr)
-                  ? 'bg-brand text-white'
-                  : isCurrentYear(yr)
-                    ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-900 dark:text-slate-100'
-                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700',
-              ]">
+            <div v-else class="grid grid-cols-4 gap-2 p-4">
+              <button
+                v-for="yr in yearRange"
+                :key="yr"
+                type="button"
+                @click="selectYear(yr)"
+                :class="[
+                  'min-h-11 rounded-xl px-1 py-2 text-sm font-medium transition',
+                  isSelectedYear(yr)
+                    ? 'bg-brand text-white'
+                    : isCurrentYear(yr)
+                      ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-900 dark:text-slate-100'
+                      : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700',
+                ]"
+              >
                 {{ yr }}
+              </button>
+            </div>
+            <div class="flex gap-2 border-t border-[var(--line)] p-3">
+              <button
+                type="button"
+                class="min-h-11 flex-1 rounded-full bg-[var(--subtle)] text-sm font-semibold"
+                @click="isOpen = false"
+              >
+                {{ t('common.close') }}
+              </button>
+              <button
+                type="button"
+                class="min-h-11 flex-1 rounded-full bg-[var(--ink)] text-[var(--paper)] text-sm font-semibold disabled:opacity-50"
+                @click="goToToday"
+                :disabled="isDisabled(new Date())"
+              >
+                {{ t('transactions.today') }}
               </button>
             </div>
           </div>
@@ -419,6 +551,13 @@ const dialog = useDialogFocus(() => isOpen.value, () => { isOpen.value = false }
       </Transition>
     </Teleport>
 
-    <p v-if="error" :id="uid + '-error'" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p
+      v-if="error"
+      :id="uid + '-error'"
+      role="alert"
+      class="text-sm text-red-600 dark:text-red-400"
+    >
+      {{ error }}
+    </p>
   </div>
 </template>

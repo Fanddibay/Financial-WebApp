@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useToastStore } from '@/stores/toast'
 import { useAdminAuth } from '@/composables/useAdminAuth'
 import { useAdminAuditLogs } from '@/composables/useAdminAuditLogs'
 import BaseInput from '@/components/ui/BaseInput.vue'
@@ -9,6 +10,7 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 
 const router = useRouter()
+const toast = useToastStore()
 const { isAdmin, loading: authLoading } = useAdminAuth()
 const {
   logs,
@@ -29,10 +31,10 @@ const quickFixSQL = "select to_regclass('public.audit_logs'), to_regclass('publi
 async function copySQLToClipboard() {
   try {
     await navigator.clipboard.writeText(quickFixSQL)
-    alert('SQL copied to clipboard! Paste it into Supabase SQL Editor and run it.')
+    toast.success('SQL copied to clipboard.')
   } catch (err) {
     console.error('Failed to copy SQL:', err)
-    alert('Failed to copy SQL. Please manually copy from the code block above.')
+    toast.error('Could not copy SQL. Select and copy the code manually.')
   }
 }
 

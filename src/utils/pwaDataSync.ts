@@ -32,6 +32,7 @@ const SYNC_KEYS_EXACT = [
 function allowed(key: string) {
   return (
     SYNC_KEYS_EXACT.includes(key) ||
+    key === keys.plans ||
     key === keys.splits ||
     key === keys.recurring ||
     key.startsWith('fanplanner_last_notified_')
@@ -105,6 +106,7 @@ export async function syncCacheToLocalStorage(): Promise<SyncResult> {
         keys.transactions,
         keys.pockets,
         keys.goals,
+        keys.plans,
         keys.splits,
         keys.recurring,
         keys.activity,

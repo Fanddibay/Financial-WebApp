@@ -10,6 +10,21 @@ const router = createRouter({
       component: () => import('../views/HomeView.vue'),
     },
     {
+      path: '/budgets',
+      name: 'budgets',
+      component: () => import('@/views/BudgetView.vue'),
+    },
+    {
+      path: '/debts',
+      name: 'debts',
+      component: () => import('@/views/DebtView.vue'),
+    },
+    {
+      path: '/calendar',
+      name: 'calendar',
+      component: () => import('@/views/CalendarView.vue'),
+    },
+    {
       path: '/transactions',
       name: 'transactions',
       component: () => import('../views/TransactionsView.vue'),

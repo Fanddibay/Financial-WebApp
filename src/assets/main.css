@@ -11,6 +11,7 @@
     --line: #e8e5df;
     --muted: #6f6962;
     --coffee: #79553c;
+    --danger-ink: #a03427;
     --latte: #ebd5bd;
     --page-edge: max(4vw, (100vw - 1140px) / 2);
     --bar: 80px;
@@ -27,6 +28,7 @@
     --line: #3d3935;
     --muted: #bdb6af;
     --coffee: #e6c4a6;
+    --danger-ink: #ffb7aa;
   }
   body {
     @apply bg-slate-50 antialiased dark:bg-slate-900;
@@ -268,7 +270,7 @@
 }
 
 .dialog-overlay {
-  background: #17100b66;
+  background: #180f0a75;
   -webkit-backdrop-filter: blur(5px);
   backdrop-filter: blur(5px);
 }
@@ -280,11 +282,11 @@
 @keyframes present { from { opacity: .5; translate: 0 20px } to { opacity: 1; translate: 0 0 } }
 @media (min-width: 640px) {
   .sheet-overlay { justify-content: center }
-  .sheet { max-width: 520px; border-radius: 26px }
+  .sheet { max-width: 520px; border-radius: 28px }
   .sheet > .cursor-grab { display: none }
   .sheet-header { padding: 24px 24px 18px }
   .sheet-body, .sheet-footer { padding-inline: 24px }
-  .sheet-header h2 { font-size: 23px; font-weight: 700 }
+  .sheet-header h2 { font-size: 22px; font-weight: 700 }
 }
 @media (max-width: 640px) {
   .app-shell[data-screen^="transaction-"] .page-heading p { font-size: 12px }
@@ -494,10 +496,6 @@
   @keyframes amount-in { from { opacity:.55; transform:translateY(4px) } }
 }
 
-.wallet-tile.engraved::before { opacity:.2; mask-image:linear-gradient(235deg,black,transparent 58%) }
-.wallet-tile.engraved { border-radius:22px; padding:clamp(12px,3.7vw,20px); min-height:146px; justify-content:space-between }
-.wallet-tile p { font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
-.wallet-tile > div:first-child > span { white-space:normal; text-align:right }
 .wallet-detail {color:#281b13}
 .wallet-detail.inverted { color:#fff }
 .wallet-detail.engraved::before { opacity:.33 }
@@ -515,8 +513,6 @@
 @media(max-width:480px) {
   .detail-tabs button {font-size:12px}
   .wallet-detail {padding:12px 17px 18px}
-  .wallet-tile.engraved { gap:14px }
-  .wallet-tile.engraved p { font-size:14px }
 }
 
 @media (prefers-reduced-motion:no-preference) {
@@ -596,3 +592,151 @@ button:disabled {cursor:not-allowed}
 }
 .skip-link:focus {transform: none}
 #main-content:focus-visible {outline: 3px solid var(--coffee); outline-offset: -3px}
+
+/* A single paper surface for sheets, centered notices, and the calendar. */
+.dialog-overlay .dialog-paper,
+.dialog-overlay .calendar {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow:
+    0 26px 90px #180e083d,
+    0 2px 8px #1a0b0514,
+    inset 0 1px #ffffff1c;
+  border-radius: 28px;
+  overflow-wrap: anywhere;
+}
+.dialog-overlay .framed-modal {
+  max-height: min(90dvh, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 20px));
+  overflow: hidden;
+}
+.dialog-overlay .calendar {
+  border-color: var(--line);
+}
+.dialog-overlay .calendar > div:first-child {
+  background: var(--subtle);
+  border-color: var(--line);
+}
+.dialog-paper .sheet-header {
+  background: linear-gradient(
+    110deg,
+    color-mix(in srgb, var(--latte) 15%, var(--paper)),
+    var(--paper) 74%
+  );
+  border-bottom: 1px solid var(--line);
+}
+.dialog-paper .sheet-header p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin-top: 4px;
+}
+.dialog-paper .sheet-close,
+.chat-panel .sheet-close {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  flex: none;
+  transition:
+    background 0.18s,
+    scale 0.12s;
+  background: var(--subtle);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.dialog-paper .sheet-footer {
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+.dialog-paper .sheet-footer button {
+  min-width: 0;
+  line-height: 1.3;
+}
+.dialog-paper .sheet-footer button.bg-red-600 {
+  background: #a03427;
+  color: white;
+}
+.dialog-paper .sheet-handle {
+  background: linear-gradient(
+    110deg,
+    color-mix(in srgb, var(--latte) 15%, var(--paper)),
+    var(--paper) 74%
+  );
+}
+.pull-bar {
+  width: 40px;
+  height: 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--muted) 48%, transparent);
+  transition: width 0.18s var(--ease-out);
+}
+.sheet[data-dragging] .pull-bar {
+  width: 54px;
+  background: var(--coffee);
+}
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 4px 0;
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-line;
+}
+.notice span {
+  width: 44px;
+  height: 44px;
+  border-radius: 15px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--subtle);
+  color: var(--coffee);
+  font-size: 20px;
+}
+.notice p {
+  align-self: center;
+}
+.notice:is([data-kind='danger'], [data-kind='error']) span {
+  color: var(--danger-ink);
+  background: color-mix(in srgb, var(--danger-ink) 10%, var(--paper));
+}
+.notice[data-kind='success'] span {
+  color: #185039;
+  background: #d9eadf;
+}
+@media (max-width: 639px) {
+  .sheet-overlay .dialog-paper {
+    border-radius: 28px 28px 0 0;
+  }
+  .dialog-paper .sheet-header h2 {
+    font-size: clamp(18px, 5.1vw, 21px);
+  }
+  .dialog-paper .sheet-header {
+    padding-top: 0;
+    padding-bottom: 13px;
+  }
+  .framed-modal .sheet-header {
+    padding-top: 16px;
+  }
+  .framed-modal .sheet-footer {
+    padding-bottom: 16px;
+  }
+}
+@media (max-height: 480px) {
+  .dialog-overlay .dialog-paper {
+    display: block;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .dialog-paper .sheet-body {
+    overflow: visible;
+  }
+  .dialog-paper .sheet-header {
+    padding-block: 8px;
+  }
+}
+@media (hover: hover) {
+  .dialog-paper .sheet-close:hover,
+  .chat-panel .sheet-close:hover {
+    background: var(--line);
+  }
+}

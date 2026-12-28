@@ -1,265 +1,497 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
+import { Camera, Check, ChevronDown, LockKeyhole, Minus, Plus, RotateCcw } from '@lucide/vue'
+import { useI18n } from 'vue-i18n'
 import { useProfileStore } from '@/stores/profile'
+import { useToastStore } from '@/stores/toast'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { avatarCategories, type AvatarCategoryId } from '@/data/avatarGallery'
-import { useI18n } from 'vue-i18n'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-
-const props = defineProps<{
-  isOpen: boolean
-}>()
-
-const emit = defineEmits<{
-  close: []
-}>()
-
+import { friendAvatar, friends, tones, type Friend } from '@/data/avatarFriends'
+const props = defineProps<{ isOpen: boolean }>()
+const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
-const profileStore = useProfileStore()
-
-type Step = 'source' | 'upload' | 'gallery'
-
-const step = ref<Step>('source')
-const fileInput = ref<HTMLInputElement | null>(null)
-const previewUrl = ref<string>('')
-const showResetConfirm = ref(false)
-/** Avatar when modal was opened; Cancel/close without Done keeps this. */
-const initialAvatar = ref<string>('')
-
-function openUpload() {
-  step.value = 'upload'
-  fileInput.value?.click()
-}
-
-const activeTab = ref<AvatarCategoryId>('female')
-
-function openGallery() {
-  step.value = 'gallery'
-  previewUrl.value = ''
-  activeTab.value = 'female'
-}
-
-const currentCategory = computed(() =>
-  avatarCategories.find((c) => c.id === activeTab.value),
+const profile = useProfileStore()
+const toast = useToastStore()
+const initial = computed(() => profile.profile.avatar || '')
+const initials = computed(() =>
+  profile.profile.name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((s) => s[0])
+    .join('')
+    .toUpperCase(),
 )
-
-function onFileChange(e: Event) {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file || !file.type.startsWith('image/')) return
-  const reader = new FileReader()
-  reader.onload = () => {
-    previewUrl.value = reader.result as string
-  }
-  reader.readAsDataURL(file)
-  input.value = ''
+const group = ref<AvatarCategoryId | 'friends'>('friends')
+const category = computed(() => avatarCategories.find((c) => c.id === group.value))
+const friend = ref<Friend>()
+const tone = ref(0)
+const choice = ref('')
+const photo = shallowRef<HTMLImageElement>()
+const input = ref<HTMLInputElement>()
+const loading = ref(false)
+const error = ref('')
+const zoom = ref(1)
+const x = ref(0)
+const y = ref(0)
+const preview = computed(() =>
+  friend.value ? friendAvatar(friend.value, tone.value) : choice.value,
+)
+const canSave = computed(() => !loading.value && (!!photo.value || initial.value !== preview.value))
+let pointer: { id: number; left: number; top: number; size: number } | undefined
+function stop() {
+  pointer = undefined
 }
-
-function selectPreset(url: string) {
-  previewUrl.value = url
+let generation = 0
+let objectUrl = ''
+onBeforeUnmount(reset)
+function reset() {
+  generation++
+  if (objectUrl) URL.revokeObjectURL(objectUrl)
+  objectUrl = ''
+  stop()
+  photo.value = undefined
+  loading.value = false
+  error.value = ''
+  zoom.value = 1
+  x.value = y.value = 0
+  friend.value = undefined
 }
-
-/** Save current preview to profile only when user confirms with Done. */
-function done() {
-  const toSave = previewUrl.value || initialAvatar.value
-  profileStore.updateProfile({ avatar: toSave })
-  emit('close')
-  step.value = 'source'
-  previewUrl.value = ''
-  showResetConfirm.value = false
-}
-
-function back() {
-  if (step.value === 'gallery' || step.value === 'upload') {
-    step.value = 'source'
-    previewUrl.value = ''
-  }
-}
-
-function requestReset() {
-  showResetConfirm.value = true
-}
-
-function confirmReset() {
-  profileStore.updateProfile({ avatar: '' })
-  showResetConfirm.value = false
-  emit('close')
-  step.value = 'source'
-  previewUrl.value = ''
-}
-
-function cancelReset() {
-  showResetConfirm.value = false
-}
-
-function handleSheetClose() {
-  if (showResetConfirm.value) {
-    cancelReset()
-  } else if (step.value !== 'source') {
-    back()
-  } else {
-    emit('close')
-  }
-}
-
-const sheetTitle = computed(() => {
-  if (showResetConfirm.value) return t('profile.avatar.resetTitle')
-  if (step.value === 'source') return t('profile.avatar.title')
-  if (step.value === 'upload') return t('profile.avatar.upload')
-  return t('profile.avatar.gallery')
-})
-
-/** Preview in modal: pending selection or avatar from when modal opened. */
-const displayPreview = computed(() => previewUrl.value || initialAvatar.value)
-
 watch(
   () => props.isOpen,
   (open) => {
-    if (open) {
-      initialAvatar.value = profileStore.profile.avatar ?? ''
-      previewUrl.value = ''
-    } else {
-      step.value = 'source'
-      previewUrl.value = ''
-      showResetConfirm.value = false
-      activeTab.value = 'female'
+    reset()
+    if (!open) return
+    group.value = 'friends'
+    tone.value = 0
+    choice.value = initial.value
+    if (!initial.value) return
+    const old = avatarCategories.find((c) => c.avatars.some((a) => a.url === initial.value))
+    if (old) {
+      group.value = old.id
+      return
+    }
+    for (const id of friends) {
+      const i = tones.findIndex((_, index) => friendAvatar(id, index) === initial.value)
+      if (i >= 0) {
+        friend.value = id
+        tone.value = i
+        return
+      }
     }
   },
+  { immediate: true },
 )
+function choose(url: string, id?: Friend) {
+  reset()
+  friend.value = id
+  choice.value = url
+}
+async function upload(e: Event) {
+  const el = e.target as HTMLInputElement
+  const file = el.files?.[0]
+  el.value = ''
+  if (!file) return
+  const run = ++generation
+  error.value = ''
+  loading.value = true
+  const url = URL.createObjectURL(file)
+  try {
+    if (file.type && !file.type.startsWith('image/')) throw new Error()
+    const img = new Image()
+    img.src = url
+    await img.decode()
+    if (run !== generation) return
+    if (!img.naturalWidth || !img.naturalHeight) throw new Error()
+    reset()
+    objectUrl = url
+    photo.value = img
+  } catch {
+    if (run === generation) error.value = t('funds.avatarError')
+  } finally {
+    if (objectUrl !== url) URL.revokeObjectURL(url)
+    if (run === generation) loading.value = false
+  }
+}
+// Coordinates are fractions of the circular preview. Keep the crop fully inside the image.
+const frame = computed(() => {
+  const img = photo.value
+  if (!img) return { w: 1, h: 1 }
+  const factor = zoom.value / Math.min(img.naturalWidth, img.naturalHeight)
+  return { w: img.naturalWidth * factor, h: img.naturalHeight * factor }
+})
+const clamp = (n: number, length: number) =>
+  Math.min((length - 1) / 2, Math.max((1 - length) / 2, n))
+function pan(dx: number, dy: number) {
+  x.value = clamp(x.value + dx, frame.value.w)
+  y.value = clamp(y.value + dy, frame.value.h)
+}
+watch(zoom, () => pan(0, 0))
+function start(e: PointerEvent) {
+  if (!e.isPrimary || e.button !== 0) return
+  const el = e.currentTarget as HTMLElement
+  el.setPointerCapture(e.pointerId)
+  pointer = { id: e.pointerId, left: e.clientX, top: e.clientY, size: el.clientWidth }
+}
+function move(e: PointerEvent) {
+  if (pointer?.id !== e.pointerId) return
+  pan((e.clientX - pointer.left) / pointer.size, (e.clientY - pointer.top) / pointer.size)
+  pointer.left = e.clientX
+  pointer.top = e.clientY
+}
+function draw() {
+  const img = photo.value
+  if (!img) return preview.value
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 384
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error()
+  const { w, h } = frame.value
+  ctx.fillStyle = '#ebd5bd'
+  ctx.fillRect(0, 0, 384, 384)
+  ctx.drawImage(img, (0.5 - w / 2 + x.value) * 384, (0.5 - h / 2 + y.value) * 384, w * 384, h * 384)
+  return canvas.toDataURL('image/jpeg', 0.89)
+}
+function save() {
+  if (!canSave.value) return
+  try {
+    const result = draw()
+    if (result === 'data:,') throw new Error()
+    if (!profile.updateProfile({ avatar: result })) {
+      error.value = t('funds.storage')
+      return
+    }
+    toast.success(t('funds.saved'))
+    emit('close')
+  } catch {
+    error.value = t('funds.avatarError')
+  }
+}
+
+function pickFriend(id: Friend, index: number) {
+  if (id !== friend.value) tone.value = index % 5
+  choose('', id)
+}
 </script>
-
 <template>
-  <BottomSheet :is-open="isOpen" :title="sheetTitle" max-height="85" @close="handleSheetClose">
-    <div v-if="showResetConfirm" class="space-y-4 py-2">
-      <p class="text-sm text-slate-600 dark:text-slate-400">
-        {{ t('profile.avatar.resetDesc') }}
-      </p>
-      <div class="flex gap-3">
-        <BaseButton variant="secondary" class="flex-1" @click="cancelReset">
-          {{ t('common.cancel') }}
-        </BaseButton>
-        <BaseButton class="flex-1" @click="confirmReset">
-          {{ t('profile.avatar.reset') }}
-        </BaseButton>
+  <BottomSheet
+    :is-open="isOpen"
+    :title="t('profile.avatar.title')"
+    max-height="90"
+    @close="emit('close')"
+  >
+    <div class="studio">
+      <div class="portrait-stage engraved">
+        <div
+          v-if="photo"
+          class="photo-frame"
+          tabindex="0"
+          role="group"
+          :aria-label="t('funds.photoHint')"
+          @pointerdown="start"
+          @pointermove="move"
+          @lostpointercapture="stop"
+          @keydown.left.prevent="pan(-0.04, 0)"
+          @keydown.right.prevent="pan(0.04, 0)"
+          @keydown.up.prevent="pan(0, -0.04)"
+          @keydown.down.prevent="pan(0, 0.04)"
+        >
+          <img
+            :src="photo.src"
+            alt=""
+            draggable="false"
+            :style="{
+              width: frame.w * 100 + '%',
+              height: frame.h * 100 + '%',
+              left: ((1 - frame.w) / 2 + x) * 100 + '%',
+              top: ((1 - frame.h) / 2 + y) * 100 + '%',
+            }"
+          />
+        </div>
+        <div class="sample" v-else>
+          <img :key="preview" v-if="preview" :src="preview" alt="" /><span v-else>{{
+            initials
+          }}</span>
+        </div>
+        <input ref="input" class="hidden" type="file" accept="image/*" @change="upload" />
+        <div class="photo-buttons">
+          <button type="button" :disabled="loading" @click="input?.click()">
+            <Camera :size="17" />{{ t('funds.photo') }}
+          </button>
+          <button v-if="initial || preview || photo" type="button" @click="choose('')">
+            <RotateCcw :size="15" />{{ t('funds.remove') }}
+          </button>
+        </div>
       </div>
+      <p v-if="error" role="alert" class="text-sm text-[var(--danger-ink)]">{{ error }}</p>
+      <div v-if="photo">
+        <label class="zoom"
+          ><Minus :size="18" /><input
+            v-model.number="zoom"
+            type="range"
+            min="1"
+            max="3"
+            step=".05"
+            :aria-label="t('funds.zoom')" /><Plus :size="18"
+        /></label>
+        <p class="text-center text-sm text-[var(--muted)]">{{ t('funds.photoHint') }}</p>
+      </div>
+      <div v-if="friend" class="backdrop-tones" role="group" :aria-label="t('funds.palette')">
+        <button
+          v-for="(shade, i) in tones"
+          :key="shade"
+          :aria-pressed="tone === i"
+          type="button"
+          :aria-label="t('funds.tint' + i)"
+          @click="tone = i"
+        >
+          <i :style="{ background: shade }"
+            ><Check v-if="tone === i" :size="18" :color="i === 5 ? 'white' : '#291b13'"
+          /></i>
+        </button>
+      </div>
+      <label class="collection">
+        <span>{{ category ? t(category.labelKey) : t('funds.friends') }}</span
+        ><ChevronDown :size="18" />
+        <select v-model="group" :aria-label="t('funds.collection')">
+          <option value="friends">{{ t('funds.friends') }}</option>
+          <option v-for="item in avatarCategories" :key="item.id" :value="item.id">
+            {{ t(item.labelKey) }}
+          </option>
+        </select>
+      </label>
+      <div class="heads" :key="group">
+        <template v-if="group === 'friends'">
+          <button
+            v-for="(id, i) in friends"
+            :key="id"
+            type="button"
+            :aria-label="t('funds.' + id)"
+            :aria-pressed="id === friend"
+            @click="pickFriend(id, i)"
+          >
+            <img :src="friendAvatar(id, friend === id ? tone : i % 5)" alt="" /><Check
+              v-if="id === friend"
+              :size="20"
+            />
+          </button>
+        </template>
+        <template v-else-if="category">
+          <button
+            v-for="(avatar, i) in category.avatars"
+            :key="avatar.id"
+            type="button"
+            :aria-pressed="!photo && preview === avatar.url"
+            :aria-label="t(category.labelKey) + ' ' + (i + 1)"
+            @click="choose(avatar.url)"
+          >
+            <img :src="avatar.url" alt="" /><Check
+              v-if="!photo && preview === avatar.url"
+              :size="20"
+            />
+          </button>
+        </template>
+      </div>
+      <p class="privacy"><LockKeyhole :size="15" class="shrink-0" />{{ t('funds.private') }}</p>
     </div>
-
-    <template v-else>
-      <input ref="fileInput" type="file" accept="image/*" class="hidden" @change="onFileChange" />
-      <!-- Step: Choose source -->
-      <div v-if="step === 'source'" class="space-y-6">
-        <p class="text-sm text-slate-600 dark:text-slate-400">
-          {{ t('profile.avatar.storedLocally') }}
-        </p>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <button type="button"
-            class="flex items-center gap-4 rounded-xl border-2 border-slate-200 bg-white p-4 text-left transition hover:border-brand/50 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/50 dark:hover:bg-slate-700/50"
-            @click="openUpload">
-            <div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand">
-              <font-awesome-icon :icon="['fas', 'upload']" class="text-2xl" />
-            </div>
-            <div>
-              <span class="font-medium text-slate-900 dark:text-slate-100">
-                {{ t('profile.avatar.upload') }}
-              </span>
-              <p class="text-xs text-slate-500 dark:text-slate-400">
-                {{ t('profile.avatar.uploadDesc') }}
-              </p>
-            </div>
-          </button>
-          <button type="button"
-            class="flex items-center gap-4 rounded-xl border-2 border-slate-200 bg-white p-4 text-left transition hover:border-brand/50 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/50 dark:hover:bg-slate-700/50"
-            @click="openGallery">
-            <div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand">
-              <font-awesome-icon :icon="['fas', 'camera']" class="text-2xl" />
-            </div>
-            <div>
-              <span class="font-medium text-slate-900 dark:text-slate-100">
-                {{ t('profile.avatar.gallery') }}
-              </span>
-              <p class="text-xs text-slate-500 dark:text-slate-400">
-                {{ t('profile.avatar.galleryDesc') }}
-              </p>
-            </div>
-          </button>
-        </div>
-        <div class="rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50">
-          <p class="text-xs text-slate-500 dark:text-slate-400">
-            {{ t('profile.avatar.localOnly') }}
-          </p>
-        </div>
-        <BaseButton v-if="displayPreview" variant="secondary" class="w-full" @click="requestReset">
-          <font-awesome-icon :icon="['fas', 'trash']" class="mr-2" />
-          {{ t('profile.avatar.removeAvatar') }}
-        </BaseButton>
-      </div>
-
-      <!-- Step: Upload (after file chosen) or Gallery -->
-      <div v-else class="space-y-6">
-        <div class="flex flex-col items-center gap-4">
-          <div
-            class="flex h-28 w-28 shrink-0 overflow-hidden rounded-full border-2 border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
-            <img v-if="displayPreview" :src="displayPreview" alt="Preview" class="h-full w-full object-cover" />
-            <div v-else class="flex h-full w-full items-center justify-center text-4xl text-slate-400">
-              <font-awesome-icon :icon="['fas', 'user']" />
-            </div>
-          </div>
-          <p class="text-center text-sm text-slate-600 dark:text-slate-400">
-            {{ t('profile.avatar.preview') }}
-          </p>
-        </div>
-
-        <div v-if="step === 'upload'" class="space-y-3">
-          <button type="button"
-            class="w-full rounded-xl border-2 border-dashed border-slate-300 py-6 text-slate-500 transition hover:border-brand/50 hover:bg-slate-50 dark:border-slate-600 dark:hover:border-brand/50 dark:hover:bg-slate-800/50"
-            @click="fileInput?.click()">
-            <font-awesome-icon :icon="['fas', 'upload']" class="mr-2" />
-            {{ t('profile.avatar.chooseFile') }}
-          </button>
-          <button type="button" class="text-sm text-slate-500 underline hover:text-slate-700 dark:hover:text-slate-300"
-            @click="back">
-            {{ t('nav.back') }}
-          </button>
-        </div>
-
-        <div v-if="step === 'gallery'" class="space-y-4">
-          <!-- Tabs: Female, Male, Kids, Adult, Accessories, etc. -->
-          <div class="flex gap-1 overflow-x-auto pb-1 -mx-1 px-1">
-            <button v-for="category in avatarCategories" :key="category.id" type="button" :class="[
-              'shrink-0 rounded-lg px-3 py-2 text-sm font-medium transition',
-              activeTab === category.id
-                ? 'bg-brand text-white shadow-sm'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600',
-            ]" @click="activeTab = category.id">
-              {{ t(category.labelKey) }}
-            </button>
-          </div>
-          <!-- Grid for selected tab only -->
-          <div v-if="currentCategory" class="min-h-[180px]">
-            <div class="grid grid-cols-4 gap-3 sm:grid-cols-5">
-              <button v-for="avatar in currentCategory.avatars" :key="avatar.id" type="button" :class="[
-                'flex aspect-square items-center justify-center overflow-hidden rounded-full border-2 transition',
-                displayPreview === avatar.url
-                  ? 'border-brand ring-2 ring-brand/30'
-                  : 'border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600',
-              ]" @click="selectPreset(avatar.url)">
-                <img :src="avatar.url" :alt="avatar.id" class="h-full w-full object-cover" />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="flex gap-3">
-          <button v-if="step === 'gallery'" type="button"
-            class="text-sm text-slate-500 underline hover:text-slate-700 dark:hover:text-slate-300" @click="back">
-            {{ t('nav.back') }}
-          </button>
-          <BaseButton class="flex-1" @click="done">
-            {{ t('profile.avatar.done') }}
-          </BaseButton>
-        </div>
+    <template #footer>
+      <div class="flex gap-2">
+        <BaseButton variant="secondary" @click="emit('close')">{{ t('common.cancel') }}</BaseButton>
+        <BaseButton :disabled="!canSave" :loading="loading" class="flex-1" @click="save">{{
+          t('funds.apply')
+        }}</BaseButton>
       </div>
     </template>
   </BottomSheet>
 </template>
+<style scoped>
+.studio {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.portrait-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  background: linear-gradient(130deg, #f7eada, #e6c5a9);
+  padding: 16px 12px;
+  border-radius: 21px;
+  color: #35251b;
+}
+.sample,
+.photo-frame {
+  position: relative;
+  width: 105px;
+  height: 105px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #f1d8bb;
+  box-shadow:
+    0 0 0 4px #fffcf7,
+    0 4px 13px #56331b33;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-size: 32px;
+  font-weight: 730;
+}
+.sample img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.photo-frame {
+  width: 138px;
+  height: 138px;
+  touch-action: none;
+  user-select: none;
+  cursor: move;
+}
+.photo-frame img {
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+  position: absolute;
+}
+.photo-buttons button,
+.zoom,
+.collection,
+.backdrop-tones,
+.backdrop-tones button,
+.backdrop-tones i,
+.privacy {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  justify-content: center;
+}
+.photo-buttons button {
+  font-size: 13px;
+  min-height: 44px;
+  letter-spacing: -0.02em;
+  font-weight: 650;
+  width: 100%;
+}
+.photo-buttons button:first-child {
+  background: #fffaf5;
+  border-radius: 24px;
+  padding: 0 15px;
+}
+.photo-buttons button + button {
+  margin-top: 3px;
+}
+.collection {
+  justify-content: space-between;
+  position: relative;
+  font-weight: 680;
+  font-size: 15px;
+  min-height: 44px;
+  padding: 6px 13px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+}
+.collection:focus-within {
+  outline: 2px solid var(--coffee);
+}
+.collection select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+}
+.heads {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 4px;
+}
+.heads button {
+  border-radius: 50%;
+  position: relative;
+  max-width: 88px;
+  width: 100%;
+  aspect-ratio: 1;
+  justify-self: center;
+}
+.heads img {
+  border-radius: inherit;
+  width: 100%;
+  height: 100%;
+  background: var(--subtle);
+}
+.heads button[aria-pressed='true'],
+.backdrop-tones button[aria-pressed='true'] i {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 4px var(--coffee);
+}
+.heads button svg {
+  position: absolute;
+  right: -2px;
+  bottom: 0;
+  padding: 3px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--paper);
+}
+.privacy {
+  font-size: 12px;
+  color: var(--muted);
+  align-items: start;
+  margin-top: 3px;
+}
+.zoom input {
+  min-height: 44px;
+  accent-color: var(--coffee);
+  flex: 1;
+}
+.backdrop-tones {
+  flex-wrap: wrap;
+  gap: 0;
+  justify-content: space-between;
+}
+.backdrop-tones button {
+  min-height: 44px;
+  min-width: 44px;
+  border-radius: 50%;
+}
+.backdrop-tones i {
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+}
+@media (max-width: 360px) {
+  .portrait-stage {
+    gap: 12px;
+    padding: 14px 8px;
+  }
+  .sample,
+  .photo-frame {
+    width: 84px;
+    height: 84px;
+  }
+  .photo-buttons button {
+    font-size: 12px;
+  }
+  .heads {
+    gap: 10px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sample img,
+  .heads {
+    animation: focus-portrait 0.22s var(--ease-out);
+  }
+  @keyframes focus-portrait {
+    from {
+      opacity: 0.6;
+      scale: 0.94;
+    }
+  }
+}
+</style>

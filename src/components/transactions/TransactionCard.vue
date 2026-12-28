@@ -62,6 +62,11 @@ const categoryIcon = computed(() => {
   return categoryGlyph(category,type)
 })
 
+function pocketNameFor(id: string) {
+  const pocket = pocketStore.getPocketById(id)
+  return pocket?.type === 'main' && pocket.name === 'Main Pocket' ? t('pocket.mainPocket') : pocket?.name ?? ''
+}
+
 const displayTitle = computed(() => {
   const desc = props.transaction.description
   if (desc.startsWith(DESC_PREFIX_TRANSFER_FROM_DELETED) || desc.startsWith(DESC_PREFIX_TRANSFER_REVERTED_DELETED)) {
@@ -75,10 +80,10 @@ const displayTitle = computed(() => {
     : props.transaction.transferToPocketId
   const fromName = props.transaction.goalId
     ? goalStore.getGoalById(props.transaction.goalId)?.name
-    : pocketStore.getPocketById(fromId)?.name
+    : pocketNameFor(fromId)
   const toName = props.transaction.transferToGoalId
     ? goalStore.getGoalById(props.transaction.transferToGoalId)?.name
-    : toId && pocketStore.getPocketById(toId)?.name
+    : toId && pocketNameFor(toId)
   if (pid && pid === toId && fromName) return t('nav.from', { name: fromName })
   return toName ? t('nav.to', { name: toName }) : desc
 })
@@ -115,24 +120,23 @@ const pocketLabel = computed(() => {
   if (tx.type === 'transfer') {
     if (tx.goalId && tx.transferToPocketId) {
       const goalName = goalStore.getGoalById(tx.goalId)?.name ?? ''
-      const pocketName = pocketStore.getPocketById(tx.transferToPocketId)?.name ?? ''
+      const pocketName = pocketNameFor(tx.transferToPocketId)
       return goalName && pocketName ? `${goalName} → ${pocketName}` : ''
     }
     if (tx.transferToGoalId) {
-      const fromName = pocketStore.getPocketById(tx.pocketId)?.name ?? ''
+      const fromName = pocketNameFor(tx.pocketId)
       const toName = goalStore.getGoalById(tx.transferToGoalId)?.name ?? ''
       return fromName && toName ? `${fromName} → ${toName}` : ''
     }
-    const from = pocketStore.getPocketById(tx.pocketId)?.name ?? ''
-    const to = tx.transferToPocketId ? pocketStore.getPocketById(tx.transferToPocketId)?.name ?? '' : ''
+    const from = pocketNameFor(tx.pocketId)
+    const to = tx.transferToPocketId ? pocketNameFor(tx.transferToPocketId) : ''
     return from && to ? `${from} → ${to}` : ''
   }
   if (tx.goalId) {
     const goal = goalStore.getGoalById(tx.goalId)
     return goal?.name ?? ''
   }
-  const pocket = pocketStore.getPocketById(tx.pocketId)
-  return pocket?.type === 'main' && pocket.name === 'Main Pocket' ? t('pocket.mainPocket') : pocket?.name ?? ''
+  return pocketNameFor(tx.pocketId)
 })
 
 const isInflow = computed(() => {
@@ -241,7 +245,7 @@ function openSource() {
         <span :class="['text-sm font-semibold tabular-nums tracking-[-.025em]', amountClass]">
           {{ isTransfer && !contextPocketId ? '' : isInflow ? '+' : '−' }}{{ formattedAmount }}
         </span>
-        <p v-if="pocketLabel" class="text-xs leading-tight text-slate-500 dark:text-slate-400">
+        <p v-if="pocketLabel && !(historyRow && contextPocketId)" class="text-xs leading-tight text-slate-500 dark:text-slate-400">
           {{ pocketLabel }}
         </p>
       </div>
@@ -263,7 +267,7 @@ function openSource() {
             <RouterLink v-if="transaction.referenceType === 'split' && transaction.referenceId" class="source" :to="{ name:'split-history-detail', params:{id:transaction.referenceId} }">
               {{ t('book.openSplit') }}<ChevronRight :size="16"/>
             </RouterLink>
-            <button v-if="pocketLabel" class="source" type="button" @click="openSource">
+            <button v-if="pocketLabel && !disableTransferNavigation" class="source" type="button" @click="openSource">
               {{ t(transaction.goalId || transaction.transferToGoalId ? 'book.openGoal':'book.openPocket') }}<ChevronRight :size="16"/>
             </button>
           </template>

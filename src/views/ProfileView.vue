@@ -28,6 +28,7 @@ import { useThemeStore } from '@/stores/theme'
 import { useTransactionStore } from '@/stores/transaction'
 import { usePocketStore } from '@/stores/pocket'
 import { useTokenStore } from '@/stores/token'
+import { usePlannerStore } from '@/stores/planner'
 import { useToastStore } from '@/stores/toast'
 
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -318,6 +319,7 @@ async function handleImportExecute() {
     useGoalStore().fetchGoals()
     useSplitStore().fetchSplits()
     useRecurringStore().fetchRecurrings()
+    usePlannerStore().refresh()
     if (result.mode === 'restore') {
       profileStore.reloadProfile()
       editName.value = profileStore.profile.name
@@ -328,7 +330,8 @@ async function handleImportExecute() {
     }
     showNotification(
       'success',
-      t('dataManagement.importSuccessAppendPockets', {
+      t('dataManagement.importSuccessWithPlans', {
+        plans: result.planCount,
         pockets: result.pocketCount,
         transactions: result.transactionCount,
       }),
@@ -381,22 +384,17 @@ function backToMethods() {
     <PageHeader :title="t('profile.title')" />
     <section class="identity engraved" :aria-label="t('profile.title')">
       <div class="person">
-        <component
-          :is="isEditing ? 'button' : 'span'"
-          :type="isEditing ? 'button' : undefined"
+        <button
+          type="button"
           class="portrait"
-          :aria-label="
-            isEditing
-              ? t('mobile.avatar') + (avatarUrl ? '' : ' · ' + getInitials(displayName))
-              : undefined
-          "
-          :aria-hidden="!isEditing"
-          @click="isEditing && (showAvatarPicker = true)"
+          aria-haspopup="dialog"
+          :aria-label="t('mobile.avatar')"
+          @click="showAvatarPicker = true"
         >
           <img v-if="avatarUrl" :src="avatarUrl" alt="" />
           <span v-else>{{ getInitials(displayName) }}</span>
-          <span class="camera" v-if="isEditing"><Camera :size="15" /></span>
-        </component>
+          <span class="camera" aria-hidden="true"><Camera :size="15" /></span>
+        </button>
         <div class="min-w-0 flex-1">
           <h2 class="text-[21px] font-bold leading-tight">{{ displayName }}</h2>
           <button class="plan" type="button" aria-haspopup="dialog" @click="showPlan">
@@ -821,9 +819,23 @@ function backToMethods() {
   color: #462d1e;
   background: #ebd5bd;
   border: 3px solid #fff5e4;
+  box-shadow:
+    0 0 0 4px #ffebd317,
+    0 3px 12px #21170d42;
+  transition: transform 0.22s var(--ease-out);
   font:
     740 23px 'Plus Jakarta Sans Variable',
     sans-serif;
+}
+.portrait:active {
+  transform: scale(0.96);
+}
+.portrait::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  border: 1px dashed #85533066;
 }
 .portrait img {
   width: 100%;
@@ -839,8 +851,9 @@ function backToMethods() {
   background: white;
   color: #31251e;
   border-radius: 50%;
-  bottom: -3px;
-  right: -4px;
+  bottom: -5px;
+  right: -6px;
+  border: 2px solid #33261e;
   min-width: 28px;
   height: 28px;
 }

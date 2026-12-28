@@ -8,7 +8,13 @@ import { useProfileStore } from '@/stores/profile'
 
 const router = createRouter({
   history: createMemoryHistory(),
-  routes: [{ path: '/', name: 'home', component: HomeView }],
+  routes: [
+    { path: '/', name: 'home', component: HomeView },
+    ...['/budgets', '/debts', '/calendar'].map((path) => ({
+      path,
+      component: { template: '<div />' },
+    })),
+  ],
 })
 
 describe('HomeView', () => {

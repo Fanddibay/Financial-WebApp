@@ -129,6 +129,13 @@ function commit() {
 .field:focus-within {
   border-color: var(--coffee);
 }
+.field:has(input:focus-visible) {
+  outline: 2px solid var(--coffee);
+  outline-offset: 2px;
+}
+.field:has(input:focus-visible) input:focus-visible {
+  outline: none !important;
+}
 .field button {
   display: grid;
   place-items: center;
@@ -153,6 +160,9 @@ function commit() {
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   padding-top: 12px;
+}
+.amount-editor :deep(.keypad)::before {
+  content: none;
 }
 .amount-editor :deep(.keypad button) {
   min-height: 48px;

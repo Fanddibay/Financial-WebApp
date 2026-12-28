@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import { X } from '@lucide/vue'
+import { useI18n } from 'vue-i18n'
 import { useDialogFocus } from '@/composables/useDialogFocus'
+
+const { t } = useI18n()
 
 interface Props {
   isOpen: boolean
@@ -23,7 +27,10 @@ defineSlots<{
   footer?(): unknown
 }>()
 
-const dialog = useDialogFocus(() => props.isOpen, () => emit('close'))
+const dialog = useDialogFocus(
+  () => props.isOpen,
+  () => emit('close'),
+)
 
 function handleBackdropClick(e: MouseEvent) {
   if (e.target === e.currentTarget) {
@@ -35,37 +42,61 @@ function handleBackdropClick(e: MouseEvent) {
 <template>
   <Teleport to="body">
     <Transition name="overlay">
-      <div v-if="isOpen" class="dialog-overlay fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
-        @click="handleBackdropClick">
-        <Transition enter-active-class="transition-all duration-200" enter-from-class="opacity-0 scale-95"
-          enter-to-class="opacity-100 scale-100" leave-active-class="transition-all duration-200"
-          leave-from-class="opacity-100 scale-100" leave-to-class="opacity-0 scale-95">
-          <div v-if="isOpen" ref="dialog" role="dialog" aria-modal="true" tabindex="-1" :aria-label="title || undefined" :class="[
-            'w-full rounded-[24px] bg-white shadow-xl dark:bg-slate-800 flex flex-col max-h-[90vh]',
+      <div
+        v-if="isOpen"
+        class="dialog-overlay fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
+        @click="handleBackdropClick"
+      >
+        <div
+          v-if="isOpen"
+          ref="dialog"
+          role="dialog"
+          aria-modal="true"
+          tabindex="-1"
+          :aria-label="title || undefined"
+          :class="[
+            'framed-modal dialog-paper w-full flex flex-col',
             {
               'max-w-sm': size === 'sm',
               'max-w-md': size === 'md',
               'max-w-lg': size === 'lg',
               'max-w-2xl': size === 'xl',
             },
-          ]" @click.stop>
-            <div v-if="title || $slots.header || $slots.headerBottom"
-              class="border-b border-slate-200 px-6 py-4 dark:border-slate-700 flex-shrink-0">
-              <slot name="header">
-                <h2 v-if="title" class="text-xl font-semibold text-slate-900 dark:text-slate-100">{{ title }}</h2>
-              </slot>
-              <div v-if="$slots.headerBottom" class="mt-3">
-                <slot name="headerBottom" />
+          ]"
+          @click.stop
+        >
+          <div
+            v-if="title || $slots.header || $slots.headerBottom"
+            class="sheet-header shrink-0 p-5"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <slot name="header">
+                  <h2 v-if="title" class="text-xl font-semibold text-slate-900 dark:text-slate-100">
+                    {{ title }}
+                  </h2>
+                </slot>
               </div>
+              <button
+                type="button"
+                class="sheet-close"
+                :aria-label="t('common.close')"
+                @click="emit('close')"
+              >
+                <X :size="18" />
+              </button>
             </div>
-            <div class="px-6 py-4 overflow-y-auto flex-1 min-h-0" style="padding-bottom: 1.5rem;">
-              <slot />
-            </div>
-            <div v-if="$slots.footer" class="border-t border-slate-200 px-6 py-4 dark:border-slate-700 flex-shrink-0">
-              <slot name="footer" />
+            <div v-if="$slots.headerBottom" class="mt-3">
+              <slot name="headerBottom" />
             </div>
           </div>
-        </Transition>
+          <div class="sheet-body p-5 overflow-y-auto overscroll-contain min-h-0">
+            <slot />
+          </div>
+          <div v-if="$slots.footer" class="sheet-footer px-5 py-4 shrink-0">
+            <slot name="footer" />
+          </div>
+        </div>
       </div>
     </Transition>
   </Teleport>

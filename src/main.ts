@@ -14,6 +14,7 @@ import {
   requestPersistentStorage,
   startPwaSyncToCache,
 } from './utils/pwaDataSync'
+import { usePlannerStore } from './stores/planner'
 import { useTransactionStore } from './stores/transaction'
 import { useToastStore } from './stores/toast'
 import { useTokenStore } from './stores/token'
@@ -63,6 +64,7 @@ async function bootstrap() {
   window.addEventListener('storage', (event) => {
     try {
       tokenStore.onStorageChange(event)
+      if (event.key === keys.plans || !event.key) usePlannerStore().refresh()
       if (event.key === keys.transactions) void transactions.fetchTransactions()
       if (event.key === keys.pockets) pocketStore.fetchPockets()
       if (event.key === keys.goals || event.key === keys.activity) useGoalStore().fetchGoals()

@@ -7,6 +7,7 @@ import { usePaymentModalStore } from '@/stores/paymentModal'
 import { useTransactions } from '@/composables/useTransactions'
 import { useProfileStore } from '@/stores/profile'
 import { useGoalStore } from '@/stores/goal'
+import PlannerLinks from '@/components/planner/PlannerLinks.vue'
 import TransactionCard from '@/components/transactions/TransactionCard.vue'
 import AddTransactionModal from '@/components/transactions/AddTransactionModal.vue'
 import SplitBillSheet from '@/components/split/SplitBillSheet.vue'
@@ -238,6 +239,8 @@ onMounted(() => {
         {{ t('mobile.goal') }}
       </button>
     </div>
+
+    <PlannerLinks />
 
     <BaseCard class="recent">
       <template #header>

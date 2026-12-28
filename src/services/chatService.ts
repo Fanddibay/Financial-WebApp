@@ -9,7 +9,11 @@ import type { FinancialAnalysis } from './financialAI'
  * Modular design to support different AI providers (OpenAI, Anthropic, etc.)
  */
 export interface IChatService {
-  sendMessage(message: string, context?: ChatContext): Promise<string>
+  sendMessage(
+    message: string,
+    context?: ChatContext,
+    requestConsent?: () => Promise<boolean>,
+  ): Promise<string>
 }
 
 /**
@@ -66,7 +70,7 @@ class LocalAIChatService implements IChatService {
 
 const local = new LocalAIChatService()
 export const chatService: IChatService = {
-  async sendMessage(message, context) {
+  async sendMessage(message, context, requestConsent) {
     if (context?.report) return reportText(context.report, context.locale === 'en')
     if (
       import.meta.env.VITE_EXTERNAL_CHAT === 'true' &&
@@ -74,11 +78,8 @@ export const chatService: IChatService = {
       message.length <= 1500
     ) {
       const store = useTokenStore()
-      const prompt =
-        context?.locale === 'en'
-          ? 'Send this message, income, expenses and balance to OpenAI via Minfan? Cancel to use local chat.'
-          : 'Kirim pesan ini, total pemasukan, pengeluaran dan saldo ke OpenAI melalui Minfan? Pilih Batal untuk memakai chat lokal.'
-      if (store.isLicenseActive && window.confirm(prompt)) {
+      // Consent is per message. No UI, dismissal or cancellation means local-only.
+      if (store.isLicenseActive && (await requestConsent?.()) === true && store.isLicenseActive) {
         const tx = context?.transactions
         try {
           const { reply } = await callFunction(

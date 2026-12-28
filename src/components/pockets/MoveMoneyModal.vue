@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ArrowDown, ChevronRight, Wallet, Target } from '@lucide/vue'
 import SegmentControl from '@/components/ui/SegmentControl.vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -10,281 +12,357 @@ import { useGoalStore } from '@/stores/goal'
 import { useTransactionStore } from '@/stores/transaction'
 import { useToastStore } from '@/stores/toast'
 import { useTokenStore } from '@/stores/token'
+import { useProfileStore } from '@/stores/profile'
 import { formatIDR } from '@/utils/currency'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { useI18n } from 'vue-i18n'
-
-const { t } = useI18n()
-
-interface Props {
+const props = defineProps<{
   isOpen: boolean
-  /** Current pocket (source) */
   pocketId: string
   pocketName: string
-  /** Available balance in source pocket */
   availableBalance: number
-}
-
-const props = defineProps<Props>()
-
-const emit = defineEmits<{
-  close: []
-  success: []
+  allowSource?: boolean
+  preferGoals?: boolean
 }>()
-
+const emit = defineEmits<{ close: []; create: [kind: 'pocket' | 'goal'] }>()
+const { t } = useI18n()
 const pocketStore = usePocketStore()
 const goalStore = useGoalStore()
 const txStore = useTransactionStore()
+const token = useTokenStore()
+const profile = useProfileStore()
 const toast = useToastStore()
-const tokenStore = useTokenStore()
-const { getActivePockets } = usePocketLimits()
-
+const { getActivePockets, getActiveGoals } = usePocketLimits()
 const moving = ref(false)
-const step = ref<1 | 2>(1)
-const targetPocketId = ref('')
-const targetGoalId = ref('')
-const destinationTab = ref<'pocket' | 'goal'>('pocket')
-watch(destinationTab, () => {
-  targetPocketId.value = ''
-  targetGoalId.value = ''
-})
+const from = ref('')
+const to = ref('')
 const amount = ref(0)
-const searchPocketQuery = ref('')
-const searchGoalQuery = ref('')
-
-const otherPockets = computed(() => {
-  const active = getActivePockets(pocketStore.pockets, tokenStore.isLicenseActive)
-  const list = active.filter((p) => p.id !== props.pocketId)
-  const balances = txStore.pocketBalances
-  return list.map((p) => ({ ...p, balance: balances[p.id] ?? 0 }))
-})
-
-const filteredOtherPockets = computed(() => {
-  const q = searchPocketQuery.value.trim().toLowerCase()
-  const list = otherPockets.value
-  if (!q) return list
-  return list.filter((p) => p.name.toLowerCase().includes(q))
-})
-
-const selectedTarget = computed(() => otherPockets.value.find((p) => p.id === targetPocketId.value))
-
-const goals = computed(() => goalStore.goalsWithBalances)
-
-const filteredGoals = computed(() => {
-  const q = searchGoalQuery.value.trim().toLowerCase()
-  const list = goals.value
-  if (!q) return list
-  return list.filter((g) => g.name.toLowerCase().includes(q))
-})
-
-const selectedGoal = computed(() => goals.value.find((g) => g.id === targetGoalId.value))
-
-const canProceedStep1 = computed(() => {
-  if (destinationTab.value === 'pocket') {
-    return !!targetPocketId.value
-  }
-  return !!targetGoalId.value
-})
-
-const amountExceedsBalance = computed(() => amount.value > props.availableBalance)
-const canProceedStep2 = computed(() => amount.value > 0 && !amountExceedsBalance.value)
-
-function reset() {
-  step.value = 1
-  targetPocketId.value = ''
-  targetGoalId.value = ''
-  destinationTab.value = 'pocket'
+const query = ref('')
+const tab = ref<'pocket' | 'goal'>('pocket')
+const masked = computed(() => !profile.profile.showBalance)
+const pockets = computed(() =>
+  getActivePockets(pocketStore.pockets, token.isLicenseActive).map((p) => ({
+    id: p.id,
+    icon: p.icon,
+    name: p.type === 'main' && p.name === 'Main Pocket' ? t('pocket.mainPocket') : p.name,
+    balance:
+      !props.allowSource && p.id === props.pocketId
+        ? props.availableBalance
+        : (txStore.pocketBalances[p.id] ?? 0),
+  })),
+)
+const goals = computed(() =>
+  getActiveGoals(goalStore.goalsWithBalances, token.isLicenseActive).map((g) => ({
+    id: g.id,
+    icon: g.icon,
+    name: g.name,
+    balance: g.currentBalance,
+    limit: g.targetAmount,
+  })),
+)
+const source = computed(() => pockets.value.find((p) => p.id === from.value))
+const available = computed(() => source.value?.balance ?? 0)
+const others = computed(() => pockets.value.filter((p) => p.id !== from.value))
+const choices = computed(() => (tab.value === 'pocket' ? others.value : goals.value))
+const target = computed(() => choices.value.find((p) => p.id === to.value))
+const filtered = computed(() =>
+  choices.value.filter((p) => p.name.toLowerCase().includes(query.value.trim().toLowerCase())),
+)
+const selectedGoal = computed(() =>
+  tab.value === 'goal' ? goals.value.find((g) => g.id === to.value) : undefined,
+)
+const excessive = computed(() => amount.value > available.value)
+const valid = computed(
+  () =>
+    !!target.value &&
+    !!source.value &&
+    amount.value > 0 &&
+    Number.isSafeInteger(amount.value) &&
+    !excessive.value,
+)
+function progress(balance: number, limit: number) {
+  return limit > 0 ? Math.min(100, Math.max(0, Math.round((balance / limit) * 100))) : 0
+}
+function money(n: number) {
+  return masked.value ? 'Rp ••••••' : formatIDR(n)
+}
+function resetTarget() {
+  to.value = ''
+  query.value = ''
   amount.value = 0
-  searchPocketQuery.value = ''
-  searchGoalQuery.value = ''
 }
-
-function handleClose() {
-  if (moving.value) return
-  reset()
-  emit('close')
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (!open) return
+    goalStore.fetchGoals()
+    resetTarget()
+    from.value = props.pocketId
+    tab.value =
+      (props.preferGoals || !others.value.length) && goals.value.length ? 'goal' : 'pocket'
+  },
+  { immediate: true },
+)
+function choose(id: string) {
+  to.value = id
+  amount.value = 0
 }
-
-function next() {
-  if (step.value === 1 && canProceedStep1.value) {
-    step.value = 2
-    return
-  }
-  if (step.value === 2 && canProceedStep2.value) {
-    confirmMove()
-  }
+function close() {
+  if (!moving.value) emit('close')
 }
-
 async function confirmMove() {
-  if (moving.value || amount.value <= 0 || amountExceedsBalance.value) return
+  if (moving.value || !valid.value) return
   moving.value = true
-
   try {
-    if (destinationTab.value === 'pocket') {
-      if (!targetPocketId.value) return
-      await txStore.createTransfer(props.pocketId, targetPocketId.value, amount.value)
-      toast.success(t('pocket.moveMoneySuccess'))
-    } else {
-      if (!targetGoalId.value) return
-      await txStore.createTransferToGoal(props.pocketId, targetGoalId.value, amount.value)
-      toast.success(t('goal.allocationSuccess'))
-    }
-    reset()
-    emit('success')
+    if (tab.value === 'pocket') await txStore.createTransfer(from.value, to.value, amount.value)
+    else await txStore.createTransferToGoal(from.value, to.value, amount.value)
+    toast.success(t(tab.value === 'pocket' ? 'pocket.moveMoneySuccess' : 'goal.allocationSuccess'))
     emit('close')
-  } catch (e) {
-    toast.error(e instanceof Error ? e.message : t('common.error'))
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : t('common.error'))
   } finally {
     moving.value = false
   }
 }
 
-watch(
-  () => props.isOpen,
-  (open) => {
-    if (open) {
-      goalStore.fetchGoals()
-    } else {
-      reset()
-    }
-  },
-)
+function createDestination() {
+  if (moving.value) return
+  close()
+  emit('create', tab.value)
+}
 </script>
-
 <template>
-  <BottomSheet :is-open="isOpen" :title="t('pocket.moveMoneyTitle')" @close="handleClose">
-    <template v-if="step === 1" #headerBottom>
-      <p class="text-sm text-slate-600 dark:text-slate-400">
-        {{ t('pocket.moveMoneyStep1') }}
-      </p>
-      <SegmentControl v-model="destinationTab" class="mt-3" :label="t('pocket.moveMoneyStep1')"
-        :options="[{value:'pocket',label:t('goal.tabPocket')},{value:'goal',label:t('goal.tabGoal')}]" />
-      <!-- Search bar -->
-      <div class="relative mt-3">
-        <font-awesome-icon :icon="['fas', 'search']"
-          class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        <input v-if="destinationTab === 'pocket'" v-model="searchPocketQuery" :aria-label="t('pocket.searchPockets')"  type="text"
-          :placeholder="t('pocket.searchPockets')"
-          class="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500" />
-        <input v-else v-model="searchGoalQuery" :aria-label="t('goal.searchGoals')"  type="text" :placeholder="t('goal.searchGoals')"
-          class="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500" />
+  <BottomSheet :is-open="isOpen" :title="t('pocket.moveMoneyTitle')" max-height="90" @close="close">
+    <div v-if="!target" class="move-panel space-y-4">
+      <div class="transfer-card engraved">
+        <label v-if="allowSource && pockets.length > 1">
+          <span>{{ t('pocket.moveMoneyFrom') }}</span>
+          <select v-model="from" @change="resetTarget">
+            <option v-for="p in pockets" :value="p.id" :key="p.id" :disabled="p.balance <= 0">
+              {{ p.icon }} {{ p.name }}
+            </option>
+          </select>
+        </label>
+        <p v-else>
+          {{ t('pocket.moveMoneyFrom') }} <strong>{{ source?.name || pocketName }}</strong>
+        </p>
+        <p>
+          {{ t('pocket.balance') }} <strong>{{ money(available) }}</strong>
+        </p>
       </div>
-    </template>
-    <div class="space-y-4">
-      <!-- Step 1: Select destination (Pocket or Goal) -->
-      <div v-if="step === 1" class="space-y-2">
-        <!-- Pocket list -->
-        <template v-if="destinationTab === 'pocket'">
-          <button v-for="p in filteredOtherPockets" :key="p.id" type="button" :class="[
-            'flex w-full items-center gap-4 rounded-xl border px-4 py-3 text-left transition',
-            targetPocketId === p.id
-              ? 'border-brand bg-brand/5 dark:border-brand dark:bg-brand/10'
-              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-slate-600 dark:hover:bg-slate-800/80',
-          ]" @click="targetPocketId = p.id">
-            <div
-              class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-2xl dark:bg-slate-700">
-              {{ p.icon }}
-            </div>
-            <div class="min-w-0 flex-1 text-left">
-              <p class="font-semibold text-slate-900 dark:text-slate-100">{{ p.name }}</p>
-              <p class="text-sm text-slate-500 dark:text-slate-400">{{ formatIDR(p.balance) }}</p>
-            </div>
-            <span class="shrink-0 text-xs font-medium text-slate-500 dark:text-slate-400">
-              {{ t(`pocket.type${p.type === 'main' ? 'Main' : p.type.charAt(0).toUpperCase() + p.type.slice(1)}`) }}
-            </span>
-            <span v-if="targetPocketId === p.id" class="shrink-0 text-brand">
-              <font-awesome-icon :icon="['fas', 'check']" class="h-5 w-5" />
-            </span>
-          </button>
-          <p v-if="filteredOtherPockets.length === 0"
-            class="py-4 text-center text-sm text-slate-500 dark:text-slate-400">
-            {{ searchPocketQuery.trim() ? t('pocket.noSearchResults') : t('pocket.noOtherPockets') }}
-          </p>
-        </template>
-        <!-- Goal list -->
-        <template v-else>
-          <button v-for="g in filteredGoals" :key="g.id" type="button" :class="[
-            'flex w-full items-center gap-4 rounded-xl border px-4 py-3 text-left transition',
-            targetGoalId === g.id
-              ? 'border-brand bg-brand/5 dark:border-brand dark:bg-brand/10'
-              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-slate-600 dark:hover:bg-slate-800/80',
-          ]" @click="targetGoalId = g.id">
-            <div
-              class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-2xl dark:bg-slate-700">
-              {{ g.icon }}
-            </div>
-            <div class="min-w-0 flex-1 text-left">
-              <p class="font-semibold text-slate-900 dark:text-slate-100">{{ g.name }}</p>
-              <p class="text-sm text-slate-500 dark:text-slate-400">
-                {{ formatIDR(g.currentBalance) }} / {{ formatIDR(g.targetAmount) }}
-              </p>
-              <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-                <div class="h-full bg-brand transition-all"
-                  :style="{ width: `${Math.min(100, (g.currentBalance / g.targetAmount) * 100)}%` }" />
-              </div>
-            </div>
-            <span v-if="targetGoalId === g.id" class="shrink-0 text-brand">
-              <font-awesome-icon :icon="['fas', 'check']" class="h-5 w-5" />
-            </span>
-          </button>
-          <p v-if="filteredGoals.length === 0" class="py-4 text-center text-sm text-slate-500 dark:text-slate-400">
-            {{ searchGoalQuery.trim() ? t('goal.noSearchResults') : t('goal.noGoalsYetDesc') }}
-          </p>
-        </template>
-      </div>
-
-      <!-- Step 2 -->
-      <div v-else class="space-y-4 reveal-section">
-        <div class="engraved space-y-3 rounded-[20px] bg-[var(--subtle)] p-4 [overflow-wrap:anywhere]">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-sm text-[var(--muted)]">{{ t('mobile.from') }}</span>
-            <strong>{{ pocketName === 'Main Pocket' ? t('pocket.mainPocket') : pocketName }}</strong>
-          </div>
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-sm text-[var(--muted)]">{{ t('mobile.to') }}</span>
-            <strong>{{ selectedTarget?.name || selectedGoal?.name }}</strong>
-          </div>
-          <div v-if="selectedGoal && destinationTab === 'goal'" class="text-xs tabular-nums">
-            {{ formatIDR(selectedGoal.currentBalance) }} / {{ formatIDR(selectedGoal.targetAmount) }}
-            <div class="mt-2 h-2 overflow-hidden rounded-full bg-[var(--line)]">
-              <div class="h-full bg-[var(--coffee)]"
-                :style="{ width: Math.max(0,Math.min(100,selectedGoal.currentBalance/selectedGoal.targetAmount*100)) + '%' }" />
-            </div>
-          </div>
-          <p class="flex flex-wrap justify-between gap-1 border-t border-[var(--line)] pt-3 text-sm">
-            {{ t('pocket.balance') }} <strong>{{ formatIDR(availableBalance) }}</strong>
-          </p>
-        </div>
-        <CurrencyInput v-model="amount" :label="t('transaction.amount')" />
-        <div class="touch-choice">
-          <button v-for="percent in [25,50,75,100]" :key="percent" type="button"
-            :aria-pressed="amount > 0 && amount === Math.floor(availableBalance * (percent / 100))" :disabled="moving || availableBalance <= 0"
-            @click="amount=Math.floor(availableBalance*(percent/100))">{{ percent }}%</button>
-        </div>
-        <p v-if="amount && !amountExceedsBalance" class="flex flex-wrap justify-between gap-1 text-sm" aria-live="polite">
-          {{ t('entry.after') }} <strong class="tabular-nums">{{ formatIDR(availableBalance - amount) }}</strong>
+      <h3 class="text-base font-bold">{{ t('funds.destination') }}</h3>
+      <SegmentControl
+        v-model="tab"
+        @update:model-value="resetTarget"
+        :label="t('funds.destination')"
+        :options="[
+          { value: 'pocket', label: t('goal.tabPocket') },
+          { value: 'goal', label: t('goal.tabGoal') },
+        ]"
+      />
+      <input
+        v-if="choices.length > 4"
+        class="w-full rounded-2xl"
+        v-model="query"
+        type="search"
+        :aria-label="t('common.search')"
+        :placeholder="t(tab === 'goal' ? 'goal.searchGoals' : 'pocket.searchPockets')"
+      />
+      <div>
+        <button
+          v-for="p in filtered"
+          :key="p.id"
+          type="button"
+          class="destination"
+          @click="choose(p.id)"
+        >
+          <span aria-hidden="true">{{ p.icon }}</span
+          ><span
+            ><strong>{{ p.name }}</strong
+            ><small
+              >{{ money(p.balance)
+              }}<template v-if="'limit' in p && !masked">
+                / {{ formatIDR(Number(p.limit)) }}</template
+              ></small
+            >
+            <span v-if="'limit' in p && !masked" class="target-meter"
+              ><i :style="{ width: progress(p.balance, Number(p.limit)) + '%' }"
+            /></span> </span
+          ><ChevronRight :size="18" />
+        </button>
+        <p
+          v-if="!filtered.length"
+          role="status"
+          class="py-3 text-sm text-center text-[var(--muted)]"
+        >
+          {{
+            t(query ? 'book.noResults' : tab === 'goal' ? 'goal.noGoalsYet' : 'funds.noDestination')
+          }}
         </p>
-        <p v-if="amountExceedsBalance && amount > 0" class="text-sm text-amber-600 dark:text-amber-400">
-          {{ t('pocket.moveMoneyExceedsBalance') }}
-        </p>
-        <p v-if="destinationTab === 'goal'" class="text-sm text-slate-600 dark:text-slate-400">
-          {{ t('goal.allocationHelper') }}
-        </p>
+        <BaseButton
+          v-if="!choices.length"
+          variant="secondary"
+          class="w-full"
+          @click="createDestination"
+          >{{ t(tab === 'goal' ? 'goal.createGoal' : 'pocket.createPocket') }}</BaseButton
+        >
       </div>
     </div>
-
-    <template #footer>
-      <div class="flex justify-end gap-2">
-        <BaseButton v-if="step === 1" variant="secondary" @click="handleClose">
-          {{ t('common.cancel') }}
-        </BaseButton>
-        <BaseButton v-if="step === 2" variant="secondary" @click="step = 1">
-          {{ t('pocket.moveMoneyBack') }}
-        </BaseButton>
-        <BaseButton :loading="moving" :disabled="(step === 1 && !canProceedStep1) || (step === 2 && !canProceedStep2)" @click="next">
-          {{ step === 1 ? t('pocket.moveMoneyNext') : t('pocket.moveMoneyConfirm') }}
-        </BaseButton>
+    <div v-else class="move-panel space-y-4 reveal-section">
+      <div class="transfer-card engraved">
+        <p>
+          <Wallet :size="18" />{{ t('mobile.from') }}<strong>{{ source?.name }}</strong>
+        </p>
+        <ArrowDown :size="16" class="my-2" />
+        <p>
+          <component :is="tab === 'goal' ? Target : Wallet" :size="18" />{{ t('mobile.to')
+          }}<strong>{{ target.name }}</strong>
+        </p>
+      </div>
+      <CurrencyInput
+        v-model="amount"
+        :label="t('transaction.amount')"
+        :error="excessive ? t('pocket.moveMoneyExceedsBalance') : undefined"
+      />
+      <div class="touch-choice" v-if="!masked">
+        <button
+          v-for="percent in [25, 50, 75, 100]"
+          :key="percent"
+          :aria-pressed="amount > 0 && amount === Math.floor(available * (percent / 100))"
+          type="button"
+          :disabled="moving || Math.floor((available * percent) / 100) === 0"
+          @click="amount = Math.floor(available * (percent / 100))"
+        >
+          {{ percent }}%
+        </button>
+      </div>
+      <div class="after" aria-live="polite">
+        <h3 class="font-bold mb-2">{{ t(valid ? 'funds.after' : 'funds.now') }}</h3>
+        <p v-for="(p, i) in [source, target]" :key="i">
+          {{ p?.name }}
+          <strong>{{ money((p?.balance ?? 0) + (valid ? amount * (i ? 1 : -1) : 0)) }}</strong>
+        </p>
+        <template v-if="selectedGoal && !masked">
+          <span class="target-meter"
+            ><i
+              :style="{
+                width:
+                  progress(selectedGoal.balance + (valid ? amount : 0), selectedGoal.limit) + '%',
+              }"
+          /></span>
+          <small>{{ t('funds.of', { target: formatIDR(selectedGoal.limit) }) }}</small>
+        </template>
+      </div>
+      <p v-if="tab === 'goal'" class="text-sm text-[var(--muted)]">
+        {{ t('goal.allocationHelper') }}
+      </p>
+    </div>
+    <template v-if="target" #footer>
+      <div class="flex gap-2">
+        <BaseButton variant="secondary" :disabled="moving" @click="to = ''">{{
+          t('nav.back')
+        }}</BaseButton>
+        <BaseButton class="flex-1" :loading="moving" :disabled="!valid" @click="confirmMove">{{
+          t('pocket.moveMoneyConfirm')
+        }}</BaseButton>
       </div>
     </template>
   </BottomSheet>
 </template>
+<style scoped>
+.move-panel {
+  overflow-wrap: anywhere;
+}
+.transfer-card {
+  padding: 16px;
+  border-radius: 19px;
+  background: var(--subtle);
+  font-size: 14px;
+}
+.move-panel p,
+.move-panel label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.move-panel p strong,
+.transfer-card select {
+  margin-left: auto;
+  text-align: right;
+  max-width: 100%;
+  color: var(--ink);
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+.transfer-card select {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  min-height: 44px;
+  font-size: 16px;
+  background-color: var(--paper);
+}
+.transfer-card label + p,
+.transfer-card p + p,
+.after p + p {
+  margin-top: 12px;
+}
+.after {
+  padding: 16px 2px 4px;
+  border-top: 1px dashed var(--line);
+  font-size: 14px;
+}
+.after p,
+.transfer-card p,
+.transfer-card label {
+  color: var(--muted);
+}
+.destination {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 0;
+  text-align: left;
+}
+.destination + .destination {
+  border-top: 1px solid var(--line);
+}
+.destination > span:first-child {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  background: var(--subtle);
+  border-radius: 16px;
+  font-size: 22px;
+}
+.destination > span + span {
+  flex: 1;
+  min-width: 0;
+}
+.destination small {
+  display: block;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: 3px;
+}
+.target-meter {
+  display: block;
+  height: 5px;
+  border-radius: 10px;
+  background: var(--line);
+  margin-block: 8px 3px;
+}
+.target-meter i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--coffee);
+  transition: width 0.28s var(--ease-out);
+}
+.after small {
+  display: block;
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
+}
+</style>

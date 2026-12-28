@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { Eye, EyeOff, Target, Wallet } from '@lucide/vue'
+import {
+  Eye,
+  EyeOff,
+  Target,
+  Wallet,
+  ArrowLeftRight,
+  Plus,
+  Search,
+  X,
+  CirclePlus,
+} from '@lucide/vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { usePocketStore } from '@/stores/pocket'
@@ -10,10 +20,11 @@ import { useProfileStore } from '@/stores/profile'
 import { usePaymentModalStore } from '@/stores/paymentModal'
 import { usePocketLimits } from '@/composables/usePocketLimits'
 import { useTransactions } from '@/composables/useTransactions'
-import PageHeader from '@/components/layout/PageHeader.vue'
+import MoveMoneyModal from '@/components/pockets/MoveMoneyModal.vue'
+import WalletArt from '@/components/pockets/WalletArt.vue'
+import AddTransactionModal from '@/components/transactions/AddTransactionModal.vue'
 import PocketCard from '@/components/pockets/PocketCard.vue'
 import GoalCard from '@/components/goals/GoalCard.vue'
-import BottomSheet from '@/components/ui/BottomSheet.vue'
 import CreatePocketModal from '@/components/pockets/CreatePocketModal.vue'
 import CreateGoalModal from '@/components/goals/CreateGoalModal.vue'
 import PocketLimitUpgradeSheet from '@/components/pockets/PocketLimitUpgradeSheet.vue'
@@ -22,7 +33,6 @@ import GoalLimitUpgradeSheet from '@/components/goals/GoalLimitUpgradeSheet.vue'
 import GoalDisabledSheet from '@/components/goals/GoalDisabledSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { formatIDR } from '@/utils/currency'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -35,11 +45,14 @@ const tokenStore = useTokenStore()
 const profileStore = useProfileStore()
 const paymentModalStore = usePaymentModalStore()
 const { pocketBalances, fetchTransactions } = useTransactions()
-const { getSortedPockets, isAtPocketLimit, isAtGoalLimit, isPocketDisabled, isGoalDisabled } = usePocketLimits()
+const { getSortedPockets, isAtPocketLimit, isAtGoalLimit, isPocketDisabled, isGoalDisabled } =
+  usePocketLimits()
 
-// Local visibility state removed in favor of global profileStore.profile.showBalance
 const activeTab = ref<'pocket' | 'goal'>('pocket')
-const showCreateChoiceModal = ref(false)
+const showMove = ref(false)
+const showEntry = ref(false)
+const search = ref('')
+const masked = computed(() => !profileStore.profile.showBalance)
 const showCreateModal = ref(false)
 const showCreateGoalModal = ref(false)
 const showPocketLimitUpgrade = ref(false)
@@ -47,27 +60,39 @@ const showGoalLimitUpgrade = ref(false)
 const showPocketDisabledSheet = ref(false)
 const showGoalDisabledSheet = ref(false)
 
-watch(() => paymentModalStore.closeAllModalsTrigger, () => {
-  showCreateChoiceModal.value = false
-  showCreateModal.value = false
-  showCreateGoalModal.value = false
-  showPocketLimitUpgrade.value = false
-  showGoalLimitUpgrade.value = false
-  showPocketDisabledSheet.value = false
-  showGoalDisabledSheet.value = false
-})
+watch(
+  () => paymentModalStore.closeAllModalsTrigger,
+  () => {
+    showMove.value = false
+    showEntry.value = false
+    showCreateModal.value = false
+    showCreateGoalModal.value = false
+    showPocketLimitUpgrade.value = false
+    showGoalLimitUpgrade.value = false
+    showPocketDisabledSheet.value = false
+    showGoalDisabledSheet.value = false
+  },
+)
 
-const inPockets = computed(() => Object.values(pocketBalances.value).reduce((s,n) => s+n,0))
-const inGoals = computed(() => Object.values(goalStore.goalDisplayBalances).reduce((s,n) => s+n,0))
+const inPockets = computed(() => Object.values(pocketBalances.value).reduce((s, n) => s + n, 0))
+const inGoals = computed(() =>
+  Object.values(goalStore.goalDisplayBalances).reduce((s, n) => s + n, 0),
+)
 const totalBalanceAllPockets = computed(() => inPockets.value + inGoals.value)
 const share = computed(() => {
-  if (!profileStore.profile.showBalance || inPockets.value < 0 || inGoals.value < 0 || !totalBalanceAllPockets.value) return null
-  return inPockets.value / totalBalanceAllPockets.value * 100
+  if (
+    !profileStore.profile.showBalance ||
+    inPockets.value < 0 ||
+    inGoals.value < 0 ||
+    !totalBalanceAllPockets.value
+  )
+    return null
+  return (inPockets.value / totalBalanceAllPockets.value) * 100
 })
 
-const displayTotalBalance = computed(() =>
-  profileStore.profile.showBalance ? formatIDR(totalBalanceAllPockets.value) : '••••••••',
-)
+function money(amount: number) {
+  return masked.value ? 'Rp ••••••' : formatIDR(amount)
+}
 
 const pocketsWithBalances = computed(() => {
   const sorted = getSortedPockets(pocketStore.pockets)
@@ -87,12 +112,32 @@ const goalsWithBalances = computed(() => {
   }))
 })
 
-function openCreateChoice() {
-  showCreateChoiceModal.value = true
+const isGoal = computed(() => activeTab.value === 'goal')
+const source = computed(
+  () =>
+    pocketsWithBalances.value.find((p) => !p.disabled && p.balance > 0) ??
+    pocketsWithBalances.value.find((p) => !p.disabled),
+)
+const canMove = computed(
+  () =>
+    !!source.value &&
+    source.value.balance > 0 &&
+    (goalsWithBalances.value.some((g) => !g.disabled) ||
+      (!isGoal.value &&
+        pocketsWithBalances.value.some((p) => !p.disabled && p.id !== source.value?.id))),
+)
+const items = computed(() => (isGoal.value ? goalsWithBalances.value : pocketsWithBalances.value))
+function matches(name: string) {
+  return (name === 'Main Pocket' ? t('pocket.mainPocket') : name)
+    .toLowerCase()
+    .includes(search.value.trim().toLowerCase())
 }
-
+const visiblePockets = computed(() => pocketsWithBalances.value.filter((p) => matches(p.name)))
+const visibleGoals = computed(() => goalsWithBalances.value.filter((g) => matches(g.name)))
+watch(activeTab, () => {
+  search.value = ''
+})
 function chooseCreatePocket() {
-  showCreateChoiceModal.value = false
   if (isAtPocketLimit(tokenStore.isLicenseActive, pocketStore.pockets.length)) {
     showPocketLimitUpgrade.value = true
     return
@@ -101,7 +146,6 @@ function chooseCreatePocket() {
 }
 
 function chooseCreateGoal() {
-  showCreateChoiceModal.value = false
   if (isAtGoalLimit(tokenStore.isLicenseActive, goalStore.goals.length)) {
     showGoalLimitUpgrade.value = true
     return
@@ -117,21 +161,36 @@ function handleCreateClick() {
   }
 }
 
-function handleCreatePocket(data: { name: string; icon: string; type: 'spending' | 'saving'; color?: string }) {
+function handleCreatePocket(data: {
+  name: string
+  icon: string
+  type: 'spending' | 'saving'
+  color?: string
+}) {
+  if (!showCreateModal.value) return
   const created = pocketStore.createPocket(data)
+  search.value = ''
   showCreateModal.value = false
-  toastStore.showToast(t('pocket.createSuccess', { name: data.name }), 'success', 4000, {
-    label: t('pocket.viewPockets'),
+  toastStore.showToast(t('funds.created', { name: data.name }), 'success', 4000, {
+    label: t('funds.view'),
     path: `/pockets/${created.id}`,
   })
 }
 
-function handleCreateGoal(data: { name: string; icon: string; targetAmount: number; durationMonths: number; color?: string }) {
+function handleCreateGoal(data: {
+  name: string
+  icon: string
+  targetAmount: number
+  durationMonths: number
+  color?: string
+}) {
   try {
+    if (!showCreateGoalModal.value) return
     const created = goalStore.createGoal(data)
+    search.value = ''
     showCreateGoalModal.value = false
-    toastStore.showToast(t('goal.createSuccess', { name: data.name }), 'success', 4000, {
-      label: t('goal.viewGoals'),
+    toastStore.showToast(t('funds.created', { name: data.name }), 'success', 4000, {
+      label: t('funds.view'),
       path: `/goals/${created.id}`,
     })
   } catch (e) {
@@ -146,9 +205,13 @@ function handleCreateGoal(data: { name: string; icon: string; targetAmount: numb
 }
 
 // Sync URL with tab so Back from goal detail returns to the same tab
-watch(() => route.query.tab, (tab) => {
-  activeTab.value = tab === 'goal' ? 'goal' : 'pocket'
-}, { immediate: true })
+watch(
+  () => route.query.tab,
+  (tab) => {
+    activeTab.value = tab === 'goal' ? 'goal' : 'pocket'
+  },
+  { immediate: true },
+)
 
 function setTab(tab: 'pocket' | 'goal') {
   activeTab.value = tab
@@ -162,195 +225,419 @@ onMounted(() => {
   pocketStore.fetchPockets()
   goalStore.fetchGoals()
   fetchTransactions()
-  if (activeTab.value === 'goal' && route.query.create === '1') {
-    chooseCreateGoal()
-    setTab('goal')
+  if (route.query.create === '1') {
+    handleCreateClick()
+    setTab(activeTab.value)
   }
 })
+
+function createDestination(tab: 'pocket' | 'goal') {
+  setTab(tab)
+  handleCreateClick()
+}
 </script>
 
 <template>
-  <div class="fp-page space-y-4">
-    <PageHeader :title="t('pocket.title')" :subtitle="t('pocket.pageSubtitle')">
-      <template #right>
-        <BaseButton variant="primary" size="sm" @click="openCreateChoice">
-          <font-awesome-icon :icon="['fas', 'plus']" class="mr-2" />
-          {{ t('common.create') }}
-        </BaseButton>
-      </template>
-    </PageHeader>
-
-    <section class="assets-summary engraved">
-      <div class="flex items-center gap-2">
-        <h2 class="font-sans text-sm font-semibold">{{ t('pocket.myAssets') }}</h2>
-        <button type="button" class="grid h-11 w-11 place-items-center rounded-full"
-          :aria-label="profileStore.profile.showBalance ? t('home.hideBalance') : t('home.showBalance')"
-          @click="profileStore.updateProfile({ showBalance: !profileStore.profile.showBalance })">
-          <component :is="profileStore.profile.showBalance ? Eye : EyeOff" :size="19" />
-        </button>
-      </div>
-      <p class="money-figure" :key="displayTotalBalance">{{ displayTotalBalance }}</p>
-      <div v-if="share !== null" class="allocation" aria-hidden="true">
-        <div :style="{ width: share + '%' }"></div>
-      </div>
-      <div class="asset-figures">
-        <div v-for="tab in (['pocket','goal'] as const)" :key="tab">
-          <span>{{ t(tab === 'pocket' ? 'goal.tabPocket' : 'goal.tabGoal') }}</span>
-          <strong>{{ profileStore.profile.showBalance ? formatIDR(tab === 'pocket' ? inPockets : inGoals) : '••••••' }}</strong>
+  <div class="fp-page funds">
+    <header class="flex flex-wrap items-center justify-between gap-2">
+      <h1>{{ t('pocket.title') }}</h1>
+      <BaseButton size="sm" class="create-fund" @click="handleCreateClick"
+        ><Plus :size="18" />{{ t(isGoal ? 'goal.createGoal' : 'pocket.createPocket') }}</BaseButton
+      >
+    </header>
+    <div class="funds-layout">
+      <section class="assets-summary engraved" :aria-label="t('funds.total')">
+        <div class="total-line">
+          <h2>{{ t('funds.total') }}</h2>
+          <button
+            class="balance-toggle"
+            type="button"
+            :aria-label="t(masked ? 'home.showBalance' : 'home.hideBalance')"
+            @click="profileStore.updateProfile({ showBalance: masked })"
+          >
+            <component :is="masked ? EyeOff : Eye" :size="19" />
+          </button>
         </div>
-      </div>
-    </section>
-
-    <div class="pocket-tabs">
-      <button type="button" :aria-pressed="activeTab === 'pocket'" @click="setTab('pocket')">
-        <Wallet :size="18" /> {{ t('goal.tabPocket') }}
-      </button>
-      <button type="button" :aria-pressed="activeTab === 'goal'" @click="setTab('goal')">
-        <Target :size="18" /> {{ t('goal.tabGoal') }}
-      </button>
-    </div>
-
-    <!-- Pocket Tab Content -->
-    <div v-if="activeTab === 'pocket'">
-      <!-- Pocket grid (2 kolom) + Create Pocket -->
-      <div v-if="pocketsWithBalances.length > 0" class="grid grid-cols-2 gap-3 sm:gap-4">
-        <PocketCard v-for="p in pocketsWithBalances" :key="p.id" :pocket="p" :balance="p.balance"
-          :hide-balance="!profileStore.profile.showBalance" :disabled="p.disabled"
-          @disabled-click="showPocketDisabledSheet = true" />
-        <button type="button"
-          class="flex min-h-[120px] flex-col items-center justify-center gap-2 rounded-[20px] border-2 border-dashed border-slate-200 bg-slate-50/50 text-slate-500 transition hover:border-brand/40 hover:bg-brand/5 hover:text-brand dark:border-slate-700 dark:bg-slate-800/30 dark:text-slate-400 dark:hover:border-brand/40"
-          @click="handleCreateClick">
-          <font-awesome-icon :icon="['fas', 'plus']" class="h-6 w-6" />
-          <span class="text-sm font-medium">{{ t('pocket.createPocket') }}</span>
-        </button>
-      </div>
-
-      <!-- Empty state: belum ada kantong -->
-      <div v-else
-        class="flex flex-col items-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 py-12 px-6 text-center dark:border-slate-700 dark:bg-slate-800/30">
-        <span
-          class="mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-brand/10 text-4xl text-brand dark:bg-brand/20"
-          aria-hidden="true">
-          <font-awesome-icon :icon="['fas', 'wallet']" class="h-10 w-10" />
-        </span>
-        <h2 class="text-xl font-semibold text-slate-900 dark:text-slate-100">
-          {{ t('pocket.noPocketsYet') }}
-        </h2>
-        <p class="mt-2 max-w-sm text-sm text-slate-500 dark:text-slate-400">
-          {{ t('pocket.noPocketsYetDesc') }}
+        <WalletArt class="illustration" />
+        <p
+          class="money-figure"
+          :class="{ wide: !masked && Math.abs(totalBalanceAllPockets) >= 1000000000 }"
+        >
+          {{ money(totalBalanceAllPockets) }}
         </p>
-        <BaseButton variant="primary" size="lg" class="mt-6" @click="handleCreateClick">
-          <font-awesome-icon :icon="['fas', 'plus']" class="mr-2" />
-          {{ t('pocket.createPocket') }}
-        </BaseButton>
-      </div>
+        <div v-if="share !== null" class="allocation" aria-hidden="true">
+          <i :style="{ width: share + '%' }" />
+        </div>
+        <div
+          class="pocket-tabs"
+          role="group"
+          :aria-label="t('funds.show')"
+          :class="{
+            stack: !masked && Math.max(Math.abs(inPockets), Math.abs(inGoals)) >= 1000000000,
+          }"
+        >
+          <button
+            v-for="tab in ['pocket', 'goal'] as const"
+            :key="tab"
+            type="button"
+            :aria-pressed="activeTab === tab"
+            @click="setTab(tab)"
+          >
+            <span
+              ><component :is="tab === 'pocket' ? Wallet : Target" :size="16" />{{
+                t(tab === 'pocket' ? 'goal.tabPocket' : 'goal.tabGoal')
+              }}</span
+            >
+            <strong>{{ money(tab === 'pocket' ? inPockets : inGoals) }}</strong>
+          </button>
+        </div>
+      </section>
+      <section class="accounts">
+        <div class="accounts-head">
+          <h2>{{ t(isGoal ? 'funds.goals' : 'funds.pockets') }}</h2>
+          <button v-if="canMove" type="button" class="quick-move" @click="showMove = true">
+            <ArrowLeftRight :size="16" />{{ t('pocket.moveMoney') }}
+          </button>
+          <button
+            v-else-if="!isGoal && items.length"
+            type="button"
+            class="quick-move"
+            @click="showEntry = true"
+          >
+            <CirclePlus :size="17" />{{ t('funds.entry') }}
+          </button>
+        </div>
+        <div v-if="items.length > 4 || search" class="fund-search">
+          <Search :size="19" /><input
+            v-model="search"
+            :aria-label="t(isGoal ? 'goal.searchGoals' : 'pocket.searchPockets')"
+            :placeholder="t(isGoal ? 'goal.searchGoals' : 'pocket.searchPockets')"
+          />
+          <button
+            v-if="search"
+            type="button"
+            :aria-label="t('book.clearSearch')"
+            @click="search = ''"
+          >
+            <X :size="18" />
+          </button>
+        </div>
+        <div class="accounts-list" :key="activeTab">
+          <template v-if="isGoal">
+            <GoalCard
+              v-for="g in visibleGoals"
+              :key="g.id"
+              :goal="g"
+              :current-balance="g.currentBalance"
+              :hide-balance="masked"
+              :disabled="g.disabled"
+              @disabled-click="showGoalDisabledSheet = true"
+            />
+          </template>
+          <template v-else>
+            <PocketCard
+              v-for="p in visiblePockets"
+              :key="p.id"
+              :pocket="p"
+              :balance="p.balance"
+              :hide-balance="masked"
+              :disabled="p.disabled"
+              @disabled-click="showPocketDisabledSheet = true"
+            />
+          </template>
+          <p
+            v-if="search && !(isGoal ? visibleGoals : visiblePockets).length"
+            role="status"
+            class="py-8 text-center text-sm text-[var(--muted)]"
+          >
+            {{ t('book.noResults') }}
+          </p>
+          <div v-else-if="!items.length" class="empty-funds">
+            <component
+              :is="isGoal ? Target : Wallet"
+              :size="38"
+              class="mx-auto mb-3 text-[var(--coffee)]"
+            />
+            <h3>{{ t(isGoal ? 'goal.noGoalsYet' : 'pocket.noPocketsYet') }}</h3>
+            <p>{{ t(isGoal ? 'funds.startGoal' : 'pocket.noPocketsYetDesc') }}</p>
+            <BaseButton variant="secondary" @click="handleCreateClick"
+              ><Plus :size="18" />{{
+                t(isGoal ? 'goal.createGoal' : 'pocket.createPocket')
+              }}</BaseButton
+            >
+          </div>
+        </div>
+      </section>
     </div>
-
-    <!-- Goals Tab Content -->
-    <div v-if="activeTab === 'goal'">
-      <!-- Goals grid (2 kolom) + Add Goal -->
-      <div v-if="goalsWithBalances.length > 0" class="grid grid-cols-2 gap-3 sm:gap-4">
-        <GoalCard v-for="g in goalsWithBalances" :key="g.id" :goal="g" :current-balance="g.currentBalance"
-          :hide-balance="!profileStore.profile.showBalance" :disabled="g.disabled"
-          @disabled-click="showGoalDisabledSheet = true" />
-        <button type="button"
-          class="flex min-h-[120px] flex-col items-center justify-center gap-2 rounded-[20px] border-2 border-dashed border-slate-200 bg-slate-50/50 text-slate-500 transition hover:border-brand/40 hover:bg-brand/5 hover:text-brand dark:border-slate-700 dark:bg-slate-800/30 dark:text-slate-400 dark:hover:border-brand/40"
-          @click="handleCreateClick">
-          <font-awesome-icon :icon="['fas', 'plus']" class="h-6 w-6" />
-          <span class="text-sm font-medium">{{ t('goal.createGoal') }}</span>
-        </button>
-      </div>
-
-      <!-- Empty state: belum ada goal -->
-      <div v-else
-        class="flex flex-col items-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 py-12 px-6 text-center dark:border-slate-700 dark:bg-slate-800/30">
-        <span
-          class="mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-brand/10 text-4xl text-brand dark:bg-brand/20"
-          aria-hidden="true">
-          🎯
-        </span>
-        <h2 class="text-xl font-semibold text-slate-900 dark:text-slate-100">
-          {{ t('goal.noGoalsYet') }}
-        </h2>
-        <p class="mt-2 max-w-sm text-sm text-slate-500 dark:text-slate-400">
-          {{ t('goal.noGoalsYetDesc') }}
-        </p>
-        <BaseButton variant="primary" size="lg" class="mt-6" @click="handleCreateClick">
-          <font-awesome-icon :icon="['fas', 'plus']" class="mr-2" />
-          {{ t('goal.createGoal') }}
-        </BaseButton>
-      </div>
-    </div>
-
-    <!-- Create choice: Pocket or Goal (bottom sheet) -->
-    <BottomSheet :is-open="showCreateChoiceModal" :title="t('pocket.createChoiceTitle')"
-      :subtitle="t('pocket.createChoiceSubtitle')" max-height="60" @close="showCreateChoiceModal = false">
-      <div class="space-y-2 px-1 py-2">
-        <button type="button"
-          class="flex w-full items-center gap-4 rounded-xl border-2 border-slate-200 bg-white px-4 py-4 text-left transition hover:border-brand/40 hover:bg-brand/5 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40"
-          @click="chooseCreatePocket">
-          <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-700">
-            <font-awesome-icon :icon="['fas', 'wallet']" class="h-6 w-6 text-slate-600 dark:text-slate-400" />
-          </div>
-          <div class="min-w-0 flex-1 text-left">
-            <p class="font-semibold text-slate-900 dark:text-slate-100">{{ t('pocket.createPocket') }}</p>
-            <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{{ t('pocket.createDesc') }}</p>
-          </div>
-        </button>
-        <button type="button"
-          class="flex w-full items-center gap-4 rounded-xl border-2 border-slate-200 bg-white px-4 py-4 text-left transition hover:border-brand/40 hover:bg-brand/5 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-brand/40"
-          @click="chooseCreateGoal">
-          <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-700 text-xl">
-            🎯
-          </div>
-          <div class="min-w-0 flex-1 text-left">
-            <p class="font-semibold text-slate-900 dark:text-slate-100">{{ t('goal.createGoal') }}</p>
-            <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{{ t('goal.createDesc') }}</p>
-          </div>
-        </button>
-      </div>
-    </BottomSheet>
-
-    <CreatePocketModal :is-open="showCreateModal" @close="showCreateModal = false" @created="handleCreatePocket" />
-    <CreateGoalModal :is-open="showCreateGoalModal" @close="showCreateGoalModal = false" @created="handleCreateGoal" />
-    <PocketLimitUpgradeSheet :is-open="showPocketLimitUpgrade" @close="showPocketLimitUpgrade = false" />
+    <MoveMoneyModal
+      v-if="source"
+      :is-open="showMove"
+      :pocket-id="source.id"
+      :pocket-name="source.name"
+      :available-balance="source.balance"
+      allow-source
+      :prefer-goals="isGoal"
+      @close="showMove = false"
+      @create="createDestination"
+    />
+    <AddTransactionModal :is-open="showEntry" @close="showEntry = false" />
+    <CreatePocketModal
+      :is-open="showCreateModal"
+      @close="showCreateModal = false"
+      @created="handleCreatePocket"
+    />
+    <CreateGoalModal
+      :is-open="showCreateGoalModal"
+      @close="showCreateGoalModal = false"
+      @created="handleCreateGoal"
+    />
+    <PocketLimitUpgradeSheet
+      :is-open="showPocketLimitUpgrade"
+      @close="showPocketLimitUpgrade = false"
+    />
     <GoalLimitUpgradeSheet :is-open="showGoalLimitUpgrade" @close="showGoalLimitUpgrade = false" />
-    <PocketDisabledSheet :is-open="showPocketDisabledSheet" @close="showPocketDisabledSheet = false" />
+    <PocketDisabledSheet
+      :is-open="showPocketDisabledSheet"
+      @close="showPocketDisabledSheet = false"
+    />
     <GoalDisabledSheet :is-open="showGoalDisabledSheet" @close="showGoalDisabledSheet = false" />
   </div>
 </template>
 
 <style scoped>
+.funds {
+  max-width: 1040px;
+}
+.funds h1 {
+  font-size: clamp(24px, 6vw, 32px);
+  font-weight: 760;
+  letter-spacing: -0.05em;
+}
+.funds-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+  margin-top: 18px;
+}
+.create-fund {
+  gap: 6px;
+  padding-inline: 16px;
+}
 .assets-summary {
-  padding:10px clamp(17px,5vw,28px) 18px; border-radius:24px; color:#2c1c12;
-  background:linear-gradient(112deg,#f9eee1,#e7c4a3);
+  container-type: inline-size;
+  padding: 14px clamp(16px, 4vw, 22px) 16px;
+  background: linear-gradient(127deg, #f8e9d9, #ebccad);
+  border-radius: 26px;
+  color: #322117;
+  isolation: isolate;
 }
-.allocation { margin-top:18px; height:10px; border-radius:20px; overflow:hidden; background:#a06943 }
-.allocation div { height:100%; background:#30231a; transition:width .3s var(--ease-out) }
-.asset-figures {display:grid; grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:14px}
-.asset-figures span {font-size:13px;font-weight:550;display:flex;align-items:center;gap:6px}
-.asset-figures span::before {content:'';width:9px;height:9px;border-radius:50%;background:#30231a}
-.asset-figures div+div span::before {background:#a06943}
-.asset-figures strong {font-size:clamp(14px,3.8vw,19px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.pocket-tabs { display: flex; background: var(--line); padding: 4px; border-radius: 36px }
+.assets-summary::before {
+  mask-image: linear-gradient(245deg, #000, transparent 60%);
+  opacity: 0.35;
+}
+.total-line,
+.balance-toggle,
+.pocket-tabs span,
+.accounts-head,
+.quick-move,
+.fund-search,
+.fund-search button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.total-line h2 {
+  font:
+    600 14px Inter,
+    sans-serif;
+  letter-spacing: -0.02em;
+}
+.balance-toggle,
+.fund-search button {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  justify-content: center;
+}
+.illustration {
+  position: absolute;
+  width: min(30cqi, 126px);
+  top: 8px;
+  right: 12px;
+  pointer-events: none;
+}
+.money-figure {
+  font-size: clamp(20px, 8.4cqi, 34px);
+  min-height: 1.25em;
+  margin-top: 1px;
+  max-width: 75%;
+  overflow-wrap: anywhere;
+}
+.money-figure.wide {
+  font-size: clamp(16px, 5.9cqi, 26px);
+  max-width: 100%;
+  margin-top: 18px;
+}
+.assets-summary:has(.money-figure.wide) .illustration {
+  width: min(23cqi, 88px);
+  top: 5px;
+}
+.allocation {
+  margin-top: 22px;
+  height: 5px;
+  background: #b0764b;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.allocation i {
+  display: block;
+  height: 100%;
+  background: #3a281d;
+  transition: width 0.32s var(--ease-out);
+}
+.pocket-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 16px;
+}
+.pocket-tabs.stack {
+  grid-template-columns: 1fr;
+}
 .pocket-tabs button {
-  display: flex; flex: 1; align-items: center; justify-content: center; gap: 8px;
-  padding: 12px 8px; color: var(--muted); border-radius: 32px; font-weight: 600; font-size: 14px;
+  background: #ffffff5e;
+  min-width: 0;
+  border-radius: 17px;
+  padding: 12px clamp(8px, 3.6cqi, 16px);
+  text-align: left;
+  overflow-wrap: anywhere;
 }
-.pocket-tabs button[aria-pressed=true] { background: var(--paper); color: var(--ink); box-shadow: 0 2px 4px #2617000d }
-@supports selector(:has(*)) {
-  .pocket-tabs { position: relative; isolation: isolate }
-  .pocket-tabs::before {
-    content: '';
-    position: absolute;
-    inset: 4px 50% 4px 4px;
-    z-index: -1;
-    border-radius: inherit;
-    background: var(--paper);
-    box-shadow: 0 2px 4px #2617000d;
-    transition: transform .28s var(--ease-out);
+.pocket-tabs button[aria-pressed='true'] {
+  background: #38271e;
+  color: #fff9f2;
+  box-shadow: 0 4px 10px #44301e20;
+}
+.pocket-tabs button[aria-pressed='true'] span {
+  color: #edd6bf;
+}
+.pocket-tabs span {
+  font-size: 13px;
+  font-weight: 560;
+}
+.pocket-tabs strong {
+  display: block;
+  margin-top: 4px;
+  font-size: clamp(14px, 4.8cqi, 19px);
+  font-weight: 730;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+.pocket-tabs.stack button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+}
+.pocket-tabs.stack strong {
+  margin: 0;
+}
+.accounts-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-height: 44px;
+  margin-bottom: 9px;
+}
+.accounts h2,
+.accounts h3 {
+  font-size: 18px;
+  font-weight: 720;
+  letter-spacing: -0.036em;
+}
+.quick-move {
+  color: var(--coffee);
+  font-size: 13px;
+  font-weight: 650;
+  min-height: 44px;
+  padding: 0 4px;
+}
+.accounts-list,
+.fund-search {
+  padding: 0 16px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: 23px;
+  min-width: 0;
+}
+.fund-search {
+  border-radius: 18px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  padding-right: 6px;
+}
+.fund-search input {
+  border: none;
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  background: transparent;
+  padding: 0 4px;
+  color: var(--ink);
+}
+.empty-funds {
+  text-align: center;
+  padding: 28px 0;
+}
+.empty-funds p {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 6px auto 18px;
+  max-width: 32ch;
+}
+.dark .assets-summary {
+  background: linear-gradient(120deg, #46362b, #30261f);
+  color: #fff4e8;
+}
+.dark .pocket-tabs button {
+  background: #ffffff0d;
+}
+.dark .pocket-tabs button[aria-pressed='true'] {
+  background: var(--latte);
+  color: #322117;
+}
+.dark .pocket-tabs button[aria-pressed='true'] span {
+  color: #503526;
+}
+.dark .allocation {
+  background: #a36a44;
+}
+.dark .allocation i {
+  background: var(--latte);
+}
+@media (min-width: 840px) {
+  .funds-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.24fr);
+    gap: 28px;
   }
-  .pocket-tabs:has(button:last-child[aria-pressed=true])::before { transform: translateX(100%) }
-  .pocket-tabs button[aria-pressed=true] { background: transparent; box-shadow: none }
+  .assets-summary {
+    position: sticky;
+    top: 16px;
+    padding-block: 20px;
+  }
+  .accounts-head {
+    margin-top: -6px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .accounts-list {
+    animation: fund-in 0.24s var(--ease-out);
+  }
+  @keyframes fund-in {
+    from {
+      opacity: 0.35;
+      translate: 0 7px;
+    }
+  }
 }
 </style>

@@ -18,6 +18,10 @@ Referensi [Worthful](https://worthful.app/) memandu hierarki nominal, kartu bert
 
 ### Pratinjau implementasi
 
+**Perencanaan** · [Demo ponsel](docs/revamp/perencanaan/demo.mp4) · [Beranda](docs/revamp/perencanaan/home.png) · [Anggaran](docs/revamp/perencanaan/budget.png) · [Utang dan piutang](docs/revamp/perencanaan/debts.png) · [Cicilan](docs/revamp/perencanaan/debt.png) · [Kalender](docs/revamp/perencanaan/calendar.png) · [Agenda](docs/revamp/perencanaan/agenda.png)
+
+**Kantong dan profil** · [Demo ponsel](docs/revamp/kantong/demo.mp4) · [Kantong](docs/revamp/kantong/kantong.png) · [Buat kantong](docs/revamp/kantong/previewName.png) · [Pindah uang](docs/revamp/kantong/transfer.png) · [Toast](docs/revamp/kantong/toast.png) · [Avatar](docs/revamp/kantong/pilih.png)
+
 **Riwayat dan Laporan** · [Demo ponsel](docs/revamp/arus-kas/demo.mp4) · [Riwayat](docs/revamp/arus-kas/riwayat.png) · [Laporan](docs/revamp/arus-kas/laporan.png) · [Kategori](docs/revamp/arus-kas/kategori.png) · [Mode gelap](docs/revamp/arus-kas/gelap.png) · [Desktop](docs/revamp/arus-kas/desktop.png)
 
 **Aksesibilitas** · [Audit WCAG 2.2](docs/revamp/akses/README.md) · [Demo](docs/revamp/akses/demo.mp4) · [Profil tanpa tab](docs/revamp/akses/profil.png) · [Ketik transaksi](docs/revamp/akses/nominal.png) · [Pindai](docs/revamp/akses/pindai.png) · [Tinjauan per item](docs/revamp/akses/hasil.png)
@@ -32,9 +36,13 @@ Referensi [Worthful](https://worthful.app/) memandu hierarki nominal, kartu bert
 
 Tangkapan layar build lokal memakai data contoh. Lihat [desktop](docs/revamp/ui/desktop.png), [ponsel](docs/revamp/ui/ponsel.png), [mode gelap](docs/revamp/ui/gelap.png) dan [akun kosong](docs/revamp/ui/kosong.png).
 
-Alur utama meliputi [pilihan transaksi](docs/revamp/ui/pilihan.png), [formulir](docs/revamp/input/formulir.png), [riwayat](docs/revamp/ui/riwayat.png), [kantong](docs/revamp/ui/kantong.png) dan [laporan](docs/revamp/ui/laporan.png).
+Alur utama meliputi [pilihan transaksi](docs/revamp/ui/pilihan.png), [formulir](docs/revamp/input/formulir.png), [riwayat](docs/revamp/ui/riwayat.png), [kantong](docs/revamp/kantong/kantong.png) dan [laporan](docs/revamp/ui/laporan.png).
 
 ### Keputusan interaksi
+
+- **Anggaran** menampilkan sisa per hari sebelum rincian kategori agar pengguna bisa menilai ruang belanja hari ini. Batas bulanan dan batas kategori dihitung terpisah. Menyalin dari bulan lalu hanya mengisi batas yang belum ada.
+- **Utang dan piutang** menampilkan sisa pelunasan setelah setiap cicilan. **Kalender** memisahkan transaksi tercatat dari agenda, termasuk jatuh tempo dan jadwal rutin. Menandai agenda selesai atau mencatat cicilan tidak mengubah saldo. Pengguna mencatat uang yang benar-benar berpindah melalui Transaksi agar pengeluaran tidak tercatat dua kali.
+- **Beranda** memberi akses ke ketiga fitur tanpa menambah tombol di navigasi bawah. Nominal mengikuti pengaturan privasi. Animasi progres dan panel mengikuti preferensi kurangi gerakan.
 
 - **Riwayat** mengelompokkan transaksi per hari. Garis putus-putus menghubungkan tanggal dengan selisih hari itu, termasuk transaksi yang belum digulir ke layar. Ketuk total pemasukan atau pengeluaran untuk menyaring daftar. Filter tambahan bisa ditinjau dulu, lalu diterapkan sekaligus.
 - **Laporan** memakai kartu latte untuk selisih dan grafik. Ketuk salah satu jenis transaksi untuk menyesuaikan skala agar pengeluaran kecil tetap terbaca. Maksimal tujuh kolom menjaga jarak antartanggal. Dari rincian kategori, tombol kembali memulihkan periode dan pilihan grafik. Animasi batang 320 ms mengikuti pengaturan kurangi gerakan.
@@ -43,7 +51,8 @@ Alur utama meliputi [pilihan transaksi](docs/revamp/ui/pilihan.png), [formulir](
 - **Saldo minus patungan** ditampilkan di dekat kantong yang dipilih agar dampaknya terlihat sebelum disimpan. Nominal mengikuti pengaturan privasi saldo. Pesan muncul dalam 160 ms dan langsung terlihat saat gerakan dikurangi. Pemasukan ke kantong yang sama menampilkan sisa minus atau saldo setelah minus tertutup.
 - **Rentang waktu** di Beranda dan Laporan mengikuti tanggal lokal dan mencakup hari ini. Tombol periode hanya mengubah rincian arus kas. Transfer antarkantong dan setoran dari kantong ke target tidak dihitung sebagai pemasukan atau pengeluaran.
 - **Kontrol pilihan** memakai indikator yang bergeser 280 ms dan status pilihan untuk pembaca layar. Riwayat menaruh filter lanjutan di panel bawah. Tarik pegangan ke bawah lebih dari 80 px untuk menutup panel. Menggulir isi panel tetap aman.
-- **Kantong dan target** memakai motif garis yang sama dengan nominal transaksi. Pindah uang menampilkan sumber, tujuan dan sisa saldo setelah pemindahan. Papan angka menyimpan nilai sementara sampai pengguna memilih “Gunakan nominal”.
+- **Kantong dan target** memakai motif garis yang sama dengan nominal transaksi. Pindah uang menampilkan saldo kedua kantong setelah transfer agar kesalahan tujuan atau jumlah mudah terlihat sebelum menyimpan. Pilihan persentase mempercepat pembagian saldo.
+- **Panel dan toast** menjaga tombol yang sedang dipakai tetap terjangkau. Toast muncul di atas navigasi atau panel aktif. Pesan yang sama digabung dan waktu baca berhenti saat pengguna berinteraksi. Di Profil, ketuk **avatar** untuk memilih ilustrasi atau menyesuaikan posisi dan ukuran foto sebelum menyimpan.
 - **Profil dan admin** memisahkan pengaturan umum, akun, data dan bantuan. Admin memakai navigasi empat tujuan di area aman. Pada lebar di bawah 880 px, label kolom ditampilkan di samping isi tiap kartu agar token, status dan tindakan mudah dibaca.
 
 - **Saldo** menggunakan angka besar, ilustrasi kartu dan rincian hari ini. Di ponsel, rincian harian punya bidang sendiri agar angka tidak bertabrakan dengan ilustrasi. Tombol mata menyamarkan nominal di seluruh Beranda, termasuk riwayat terbaru.

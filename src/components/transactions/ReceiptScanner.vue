@@ -923,8 +923,14 @@ details[open] > summary svg {
 }
 .controls {
   display: flex;
-  gap: 10px;
-  padding: 10px;
+  gap: 6px;
+  padding: 12px;
+  background: linear-gradient(115deg, #34271f, #211b17);
+  border-bottom: 1px solid #ffffff24;
+}
+.controls button:last-child {
+  background: var(--latte);
+  color: #33251d;
 }
 .controls button {
   display: grid;
@@ -933,7 +939,8 @@ details[open] > summary svg {
   height: 46px;
   padding: 0 9px;
   border-radius: 27px;
-  background: #39332d;
+  background: #ffffff12;
+  border: 1px solid #ffffff26;
   color: #fff;
 }
 .controls button:focus-visible {
