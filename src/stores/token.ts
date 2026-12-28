@@ -189,6 +189,8 @@ export const useTokenStore = defineStore('token', () => {
   }
 
   async function checkLicenseStatus() {
+    // The online listener in main.ts retries when connectivity returns.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
     const key = tokenState.value.licenseToken
     if (!key || tokenState.value.deviceId !== device || licenseStatus.value === 'checking') return
     const current = revision
@@ -200,7 +202,7 @@ export const useTokenStore = defineStore('token', () => {
 
   function onStorageChange(event: StorageEvent) {
     if (event.key === USAGE_KEY) usageState.value = getInitialUsage()
-    if (event.key !== STORAGE_KEY) return
+    if (event.key !== STORAGE_KEY && event.key !== null) return
     revision++
     tokenState.value = getInitialState()
     licenseStatus.value =

@@ -144,7 +144,7 @@ function open() {
 <style scoped>
 .toast-container {
   position: fixed;
-  bottom: calc(max(10px, var(--safe-bottom)) + 81px);
+  bottom: calc(var(--chat-bottom) + var(--chat-size) + 12px);
   inset-inline: max(12px, var(--safe-side));
   margin: auto;
   pointer-events: none;
@@ -252,8 +252,8 @@ function open() {
 }
 @media (min-width: 1051px) {
   .toast-container {
-    bottom: 24px;
-    right: 24px;
+    bottom: var(--chat-bottom);
+    right: calc(var(--chat-edge) + var(--chat-size) + 14px);
     left: auto;
     width: 400px;
   }

@@ -1,19 +1,30 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
-import { Camera, Check, ChevronDown, LockKeyhole, Minus, Plus, RotateCcw } from '@lucide/vue'
+import { Camera, Check, Crown, LockKeyhole, Minus, Plus, RotateCcw } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import { useProfileStore } from '@/stores/profile'
 import { useToastStore } from '@/stores/toast'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import { avatarCategories, type AvatarCategoryId } from '@/data/avatarGallery'
+import { themeAttrs, useMembershipStore } from '@/stores/membership'
+import { usePaymentModalStore } from '@/stores/paymentModal'
+import {
+  collections,
+  companionAvatar,
+  portraitKey,
+  readPortrait,
+  jewels,
+  type Companion,
+} from '@/data/premiumAvatars'
 import { friendAvatar, friends, tones, type Friend } from '@/data/avatarFriends'
 const props = defineProps<{ isOpen: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const profile = useProfileStore()
 const toast = useToastStore()
-const initial = computed(() => profile.profile.avatar || '')
+const member = useMembershipStore()
+const payment = usePaymentModalStore()
+const initial = computed(() => profile.avatarUrl)
 const initials = computed(() =>
   profile.profile.name
     .trim()
@@ -23,8 +34,11 @@ const initials = computed(() =>
     .join('')
     .toUpperCase(),
 )
-const group = ref<AvatarCategoryId | 'friends'>('friends')
-const category = computed(() => avatarCategories.find((c) => c.id === group.value))
+const groups = ['friends', 'forest', 'ocean', 'sky'] as const
+const group = ref<(typeof groups)[number]>('friends')
+const exclusive = ref<Companion>()
+const locked = computed(() => !!exclusive.value && !member.edition)
+const palette = computed(() => (exclusive.value ? jewels : tones))
 const friend = ref<Friend>()
 const tone = ref(0)
 const choice = ref('')
@@ -36,9 +50,15 @@ const zoom = ref(1)
 const x = ref(0)
 const y = ref(0)
 const preview = computed(() =>
-  friend.value ? friendAvatar(friend.value, tone.value) : choice.value,
+  exclusive.value
+    ? companionAvatar(exclusive.value, tone.value)
+    : friend.value
+      ? friendAvatar(friend.value, tone.value)
+      : choice.value,
 )
-const canSave = computed(() => !loading.value && (!!photo.value || initial.value !== preview.value))
+const canSave = computed(
+  () => !locked.value && !loading.value && (!!photo.value || initial.value !== preview.value),
+)
 let pointer: { id: number; left: number; top: number; size: number } | undefined
 function stop() {
   pointer = undefined
@@ -57,32 +77,43 @@ function reset() {
   zoom.value = 1
   x.value = y.value = 0
   friend.value = undefined
+  exclusive.value = undefined
 }
 watch(
   () => props.isOpen,
   (open) => {
     reset()
     if (!open) return
-    group.value = 'friends'
+    const browse = member.browseExtras
+    member.browseExtras = false
+    group.value = browse ? 'forest' : 'friends'
     tone.value = 0
     choice.value = initial.value
     if (!initial.value) return
-    const old = avatarCategories.find((c) => c.avatars.some((a) => a.url === initial.value))
-    if (old) {
-      group.value = old.id
+    const preset = readPortrait(profile.profile.avatar || '')
+    if (preset && member.edition) {
+      const collection = groups.find(
+        (g) => g !== 'friends' && collections[g].some((v) => v === preset.id),
+      )
+      group.value = collection || 'forest'
+      exclusive.value = preset.id
+      tone.value = preset.tone
       return
     }
-    for (const id of friends) {
-      const i = tones.findIndex((_, index) => friendAvatar(id, index) === initial.value)
-      if (i >= 0) {
-        friend.value = id
-        tone.value = i
-        return
-      }
-    }
+    restoreFriend()
   },
   { immediate: true },
 )
+function restoreFriend() {
+  for (const id of friends) {
+    const i = tones.findIndex((_, index) => friendAvatar(id, index) === initial.value)
+    if (i >= 0) {
+      friend.value = id
+      tone.value = i
+      return
+    }
+  }
+}
 function choose(url: string, id?: Friend) {
   reset()
   friend.value = id
@@ -142,7 +173,7 @@ function move(e: PointerEvent) {
 }
 function draw() {
   const img = photo.value
-  if (!img) return preview.value
+  if (!img) return exclusive.value ? portraitKey(exclusive.value, tone.value) : preview.value
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 384
   const ctx = canvas.getContext('2d')
@@ -169,6 +200,23 @@ function save() {
   }
 }
 
+function switchGroup(key: (typeof groups)[number]) {
+  group.value = key
+  // Leave a locked preview when the user returns to the free collection.
+  if (key === 'friends' && locked.value) {
+    choose(initial.value)
+    restoreFriend()
+  }
+}
+function pickExclusive(id: Companion, index: number) {
+  if (exclusive.value !== id) tone.value = index % jewels.length
+  reset()
+  exclusive.value = id
+}
+function upgrade() {
+  emit('close')
+  payment.openPaymentModal()
+}
 function pickFriend(id: Friend, index: number) {
   if (id !== friend.value) tone.value = index % 5
   choose('', id)
@@ -181,7 +229,7 @@ function pickFriend(id: Friend, index: number) {
     max-height="90"
     @close="emit('close')"
   >
-    <div class="studio">
+    <div class="studio" v-bind="themeAttrs(member.theme ?? (exclusive ? 'onyx' : undefined))">
       <div class="portrait-stage engraved">
         <div
           v-if="photo"
@@ -237,30 +285,43 @@ function pickFriend(id: Friend, index: number) {
         /></label>
         <p class="text-center text-sm text-[var(--muted)]">{{ t('funds.photoHint') }}</p>
       </div>
-      <div v-if="friend" class="backdrop-tones" role="group" :aria-label="t('funds.palette')">
+      <div
+        v-if="friend || exclusive"
+        class="backdrop-tones"
+        role="group"
+        :aria-label="t('funds.palette')"
+      >
         <button
-          v-for="(shade, i) in tones"
+          v-for="(shade, i) in palette"
           :key="shade"
           :aria-pressed="tone === i"
           type="button"
-          :aria-label="t('funds.tint' + i)"
+          :aria-label="t((exclusive ? 'member.tint' : 'funds.tint') + i)"
           @click="tone = i"
         >
           <i :style="{ background: shade }"
-            ><Check v-if="tone === i" :size="18" :color="i === 5 ? 'white' : '#291b13'"
+            ><Check
+              v-if="tone === i"
+              :size="18"
+              :color="exclusive || i === 5 ? 'white' : '#291b13'"
           /></i>
         </button>
       </div>
-      <label class="collection">
-        <span>{{ category ? t(category.labelKey) : t('funds.friends') }}</span
-        ><ChevronDown :size="18" />
-        <select v-model="group" :aria-label="t('funds.collection')">
-          <option value="friends">{{ t('funds.friends') }}</option>
-          <option v-for="item in avatarCategories" :key="item.id" :value="item.id">
-            {{ t(item.labelKey) }}
-          </option>
-        </select>
-      </label>
+      <div class="collection" role="group" :aria-label="t('funds.collection')">
+        <button
+          type="button"
+          v-for="key in groups"
+          :key="key"
+          :aria-pressed="group === key"
+          @click="switchGroup(key)"
+        >
+          <span v-if="key !== 'friends'" aria-hidden="true"
+            ><component :is="member.edition ? Crown : LockKeyhole" :size="13"
+          /></span>
+          {{ t('member.' + key) }}
+          <span class="sr-only" v-if="key !== 'friends'">Premium</span>
+        </button>
+      </div>
       <div class="heads" :key="group">
         <template v-if="group === 'friends'">
           <button
@@ -277,28 +338,35 @@ function pickFriend(id: Friend, index: number) {
             />
           </button>
         </template>
-        <template v-else-if="category">
+        <template v-else>
           <button
-            v-for="(avatar, i) in category.avatars"
-            :key="avatar.id"
+            v-for="(id, i) in collections[group]"
+            :key="id"
             type="button"
-            :aria-pressed="!photo && preview === avatar.url"
-            :aria-label="t(category.labelKey) + ' ' + (i + 1)"
-            @click="choose(avatar.url)"
+            :aria-pressed="exclusive === id"
+            :aria-label="t('member.' + id) + (member.edition ? '' : ' · ' + t('member.preview'))"
+            @click="pickExclusive(id, i)"
           >
-            <img :src="avatar.url" alt="" /><Check
-              v-if="!photo && preview === avatar.url"
-              :size="20"
-            />
+            <img :src="companionAvatar(id, exclusive === id ? tone : i % jewels.length)" alt="" />
+            <LockKeyhole v-if="!member.edition" class="padlock" :size="21" />
+            <Check v-else-if="id === exclusive" :size="20" />
           </button>
         </template>
       </div>
-      <p class="privacy"><LockKeyhole :size="15" class="shrink-0" />{{ t('funds.private') }}</p>
+      <p v-if="locked" role="status" class="privacy">
+        <LockKeyhole :size="15" class="shrink-0" />{{ t('member.lockedHint') }}
+      </p>
+      <p v-else class="privacy">
+        <LockKeyhole :size="15" class="shrink-0" />{{ t('funds.private') }}
+      </p>
     </div>
     <template #footer>
       <div class="flex gap-2">
         <BaseButton variant="secondary" @click="emit('close')">{{ t('common.cancel') }}</BaseButton>
-        <BaseButton :disabled="!canSave" :loading="loading" class="flex-1" @click="save">{{
+        <BaseButton v-if="locked" class="flex-1" @click="upgrade"
+          ><Crown :size="18" /> {{ t('license.upgradeToPremium') }}</BaseButton
+        >
+        <BaseButton v-else :disabled="!canSave" :loading="loading" class="flex-1" @click="save">{{
           t('funds.apply')
         }}</BaseButton>
       </div>
@@ -385,24 +453,67 @@ function pickFriend(id: Friend, index: number) {
   margin-top: 3px;
 }
 .collection {
-  justify-content: space-between;
-  position: relative;
-  font-weight: 680;
-  font-size: 15px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--subtle);
+  border-radius: 18px;
+  padding: 4px;
+  gap: 2px;
+}
+.collection button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   min-height: 44px;
-  padding: 6px 13px;
-  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  letter-spacing: -0.025em;
+  font-weight: 630;
   border-radius: 15px;
 }
-.collection:focus-within {
-  outline: 2px solid var(--coffee);
+.collection button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
 }
-.collection select {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
-  width: 100%;
+.studio[data-edition] .collection button[aria-pressed='true'] {
+  background: var(--night);
+  color: var(--foil);
+}
+.studio[data-edition] .portrait-stage {
+  background: var(--night);
+  color: #fffaf3;
+}
+.studio[data-edition] .portrait-stage::before {
+  filter: brightness(2.5);
+  opacity: 0.45;
+}
+.studio[data-edition] .photo-buttons button:first-child {
+  color: #302119;
+  background: var(--metal);
+}
+.studio[data-edition] :is(.sample, .photo-frame) {
+  box-shadow:
+    0 0 0 2px #392513,
+    0 0 0 4px #ffd993,
+    0 0 0 8px #ffdf9a21;
+  color: #312017;
+}
+.studio[data-edition] .photo-buttons :focus-visible {
+  outline-color: #ffdf9a !important;
+}
+.studio .heads .padlock {
+  color: #38291c;
+  background: #ffdf9a;
+  border: 1px solid var(--paper);
+  padding: 4px;
+}
+@media (max-width: 390px) {
+  .collection button {
+    flex-direction: column;
+    gap: 1px;
+    font-size: 12px;
+  }
 }
 .heads {
   display: grid;

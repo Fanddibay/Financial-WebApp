@@ -959,8 +959,8 @@ onUnmounted(() => document.querySelector('main')?.removeEventListener('scroll', 
 .to-top {
   position: fixed;
   z-index: 12;
-  bottom: calc(98px + var(--safe-bottom));
-  right: var(--page-edge);
+  bottom: calc(var(--chat-bottom) + var(--chat-size) + 12px);
+  right: calc(var(--chat-edge) + (var(--chat-size) - 44px) / 2);
   background: var(--ink);
   color: var(--paper);
   box-shadow: 0 4px 20px #211b1726;
@@ -1024,9 +1024,11 @@ onUnmounted(() => document.querySelector('main')?.removeEventListener('scroll', 
     font-size: clamp(15px, 1.7vw, 19px);
   }
 }
-@media (min-width: 1051px) {
+@media (max-width: 1050px) {
   .to-top {
-    bottom: 36px;
+    bottom: var(--chat-bottom);
+    right: auto;
+    left: var(--chat-edge);
   }
 }
 </style>

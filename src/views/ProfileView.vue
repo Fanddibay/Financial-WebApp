@@ -37,10 +37,8 @@ import ExportModal from '@/components/settings/ExportModal.vue'
 import ImportModal from '@/components/settings/ImportModal.vue'
 import ImportExportGuideSheet from '@/components/settings/ImportExportGuideSheet.vue'
 import ConfirmModal from '@/components/ui/ConfirmModal.vue'
-import BottomSheet from '@/components/ui/BottomSheet.vue'
+import { useMembershipStore } from '@/stores/membership'
 import PageHeader from '@/components/layout/PageHeader.vue'
-import AvatarPickerModal from '@/components/profile/AvatarPickerModal.vue'
-import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { previewImport } from '@/utils/dataExport'
 import { useGoalStore } from '@/stores/goal'
 import { useSplitStore } from '@/stores/split'
@@ -80,10 +78,7 @@ watch(
   },
   { immediate: true },
 )
-function showPlan() {
-  if (tokenStore.isLicenseActive) showSubscribedPopup.value = true
-  else showNotSubscribedPopup.value = true
-}
+const member = useMembershipStore()
 
 const language = computed({
   get: () => (locale.value === 'id' ? ('id' as const) : ('en' as const)),
@@ -93,8 +88,6 @@ const router = useRouter()
 
 const isEditing = ref(false)
 const editName = ref(profileStore.profile.name)
-/** Snapshot avatar when entering edit mode; restored on Cancel. */
-const avatarWhenEditStarted = ref('')
 const isPWAInstallOpen = ref(false)
 
 // Export/Import modals
@@ -117,8 +110,6 @@ const licenseError = ref<string | null>(null)
 const isVerifyingLicense = ref(false)
 const showDeactivateConfirm = ref(false)
 const isDeactivating = ref(false)
-const showSubscribedPopup = ref(false)
-const showNotSubscribedPopup = ref(false)
 const showPaymentMethods = ref(false)
 const showManualPayment = ref(false)
 const selectedManualMethodId = ref('')
@@ -180,7 +171,11 @@ async function handleVerifyLicense() {
     const result = await tokenStore.activateLicense(normalizedKey)
 
     if (result.success) {
-      showNotification('success', t('license.activationSuccess'))
+      if (route.path === '/profile' && !document.querySelector('[role="dialog"]')) {
+        member.open = true
+      } else {
+        showNotification('success', t('license.activationSuccess'))
+      }
       licenseTokenInput.value = ''
       licenseError.value = null
     } else {
@@ -204,7 +199,6 @@ async function handleDeactivateLicense() {
 }
 
 function handleOpenCheckout() {
-  showNotSubscribedPopup.value = false
   showPaymentMethods.value = true
 }
 
@@ -254,7 +248,6 @@ function handleSave() {
 }
 
 function startEditing() {
-  avatarWhenEditStarted.value = profileStore.profile.avatar ?? ''
   editName.value = profileStore.profile.name
   isEditing.value = true
   nextTick(() => document.getElementById('profile-name')?.focus())
@@ -262,7 +255,6 @@ function startEditing() {
 
 function handleCancel() {
   editName.value = profileStore.profile.name
-  profileStore.updateProfile({ avatar: avatarWhenEditStarted.value })
   isEditing.value = false
   nextTick(() => editButton.value?.focus())
 }
@@ -348,9 +340,8 @@ function handleImportError(message: string) {
   showNotification('error', message)
 }
 
-const avatarUrl = computed(() => profileStore.profile.avatar ?? '')
+const avatarUrl = computed(() => profileStore.avatarUrl)
 const displayName = computed(() => profileStore.profile.name || 'User')
-const showAvatarPicker = ref(false)
 
 async function handleInstall() {
   const success = await install()
@@ -383,13 +374,16 @@ function backToMethods() {
   <div class="fp-page profile-page">
     <PageHeader :title="t('profile.title')" />
     <section class="identity engraved" :aria-label="t('profile.title')">
+      <div v-if="member.edition" class="member-heading">
+        <span class="member-motif" aria-hidden="true"></span>{{ t('member.card') }}
+      </div>
       <div class="person">
         <button
           type="button"
           class="portrait"
           aria-haspopup="dialog"
           :aria-label="t('mobile.avatar')"
-          @click="showAvatarPicker = true"
+          @click="member.picker = true"
         >
           <img v-if="avatarUrl" :src="avatarUrl" alt="" />
           <span v-else>{{ getInitials(displayName) }}</span>
@@ -397,9 +391,9 @@ function backToMethods() {
         </button>
         <div class="min-w-0 flex-1">
           <h2 class="text-[21px] font-bold leading-tight">{{ displayName }}</h2>
-          <button class="plan" type="button" aria-haspopup="dialog" @click="showPlan">
+          <button class="plan" type="button" aria-haspopup="dialog" @click="member.open = true">
             <Crown :size="15" />{{
-              t(tokenStore.isLicenseActive ? 'access.pro' : 'profile.basicAccount')
+              tokenStore.isLicenseActive ? 'Fanplanner Premium' : t('profile.basicAccount')
             }}<ChevronRight :size="14" />
           </button>
         </div>
@@ -414,6 +408,20 @@ function backToMethods() {
           <Pencil :size="18" />
         </button>
       </div>
+      <button
+        v-if="member.edition && !isEditing"
+        type="button"
+        class="edition-link"
+        @click="member.open = true"
+      >
+        <span class="flex items-center gap-2"
+          ><span class="accent-stone" aria-hidden="true"></span
+          >{{ t('member.' + member.edition) }}</span
+        >
+        <span class="flex items-center gap-1"
+          >{{ t('member.style') }}<ChevronRight :size="15"
+        /></span>
+      </button>
       <form
         v-if="isEditing"
         class="edit-box reveal-section space-y-3"
@@ -489,7 +497,7 @@ function backToMethods() {
               <summary class="setting">
                 <span class="symbol"><KeyRound :size="19" /></span>
                 <span class="grow">{{ t('license.title') }}</span>
-                <span class="aside">{{ tokenStore.isLicenseActive ? 'Pro' : 'Basic' }}</span>
+                <span class="aside">{{ tokenStore.isLicenseActive ? 'Premium' : 'Basic' }}</span>
                 <ChevronDown :size="18" />
               </summary>
               <div class="detail space-y-3">
@@ -731,45 +739,6 @@ function backToMethods() {
       @confirm="confirmDeactivateLicense"
       @close="showDeactivateConfirm = false"
     />
-
-    <!-- Avatar Picker Modal -->
-    <AvatarPickerModal :is-open="showAvatarPicker" @close="showAvatarPicker = false" />
-
-    <!-- Subscribed (crown) popup -->
-    <BottomSheet
-      :is-open="showSubscribedPopup"
-      :title="t('profile.subscribedPopupTitle')"
-      max-height="60"
-      @close="showSubscribedPopup = false"
-    >
-      <p class="text-slate-600 dark:text-slate-300">{{ t('profile.subscribedPopupMessage') }}</p>
-      <template #footer>
-        <BaseButton class="w-full" @click="showSubscribedPopup = false">
-          {{ t('common.close') }}
-        </BaseButton>
-      </template>
-    </BottomSheet>
-
-    <!-- Not subscribed (crown) popup -->
-    <BottomSheet
-      :is-open="showNotSubscribedPopup"
-      :title="t('profile.notSubscribedPopupTitle')"
-      max-height="60"
-      @close="showNotSubscribedPopup = false"
-    >
-      <p class="text-slate-600 dark:text-slate-300">{{ t('profile.notSubscribedPopupMessage') }}</p>
-      <template #footer>
-        <div class="flex flex-col gap-2">
-          <BaseButton class="w-full" variant="teritary" @click="handleOpenCheckout">
-            <font-awesome-icon :icon="['fas', 'shopping-cart']" class="mr-2" />
-            {{ t('profile.getTokenCta') }}
-          </BaseButton>
-          <BaseButton variant="secondary" class="w-full" @click="showNotSubscribedPopup = false">
-            {{ t('common.close') }}
-          </BaseButton>
-        </div>
-      </template>
-    </BottomSheet>
 
     <PaymentMethodModal
       :is-open="showPaymentMethods"

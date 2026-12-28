@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useDialogFocus } from '@/composables/useDialogFocus'
-import { watch } from 'vue'
+import { useSheetDrag } from '@/composables/useSheetDrag'
 import { X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 
@@ -38,37 +38,7 @@ function handleBackdropClick(e: MouseEvent) {
   if (e.target === e.currentTarget) emit('close')
 }
 
-// Capture only the handle. Scrolling content or selecting text never dismisses the sheet.
-let drag: { id: number; start: number } | undefined
-function startDrag(event: PointerEvent) {
-  if (!event.isPrimary || event.button !== 0 || !dialog.value) return
-  const handle = event.currentTarget as HTMLElement
-  handle.setPointerCapture(event.pointerId)
-  drag = { id: event.pointerId, start: event.clientY }
-  dialog.value.dataset.dragging = ''
-}
-
-function moveDrag(event: PointerEvent) {
-  if (!drag || drag.id !== event.pointerId || !dialog.value) return
-  const distance = Math.max(0, event.clientY - drag.start)
-  dialog.value.style.setProperty('--pull', distance + 'px')
-}
-
-function resetDrag() {
-  drag = undefined
-  if (!dialog.value) return
-  delete dialog.value.dataset.dragging
-  dialog.value.style.removeProperty('--pull')
-}
-
-function endDrag(event: PointerEvent) {
-  if (!drag || drag.id !== event.pointerId) return
-  const dismiss = event.type === 'pointerup' && event.clientY - drag.start > 80
-  resetDrag()
-  if (dismiss) emit('close')
-}
-
-watch(() => props.isOpen, resetDrag)
+const dragEvents = useSheetDrag(dialog, () => emit('close'))
 </script>
 
 <template>
@@ -94,11 +64,7 @@ watch(() => props.isOpen, resetDrag)
           <div
             aria-hidden="true"
             class="sheet-handle flex shrink-0 cursor-grab touch-none justify-center py-3 active:cursor-grabbing"
-            @pointerdown="startDrag"
-            @pointermove="moveDrag"
-            @pointerup="endDrag"
-            @pointercancel="endDrag"
-            @lostpointercapture="endDrag"
+            v-on="dragEvents"
           >
             <div class="pull-bar" />
           </div>

@@ -17,6 +17,8 @@ const SYNC_KEYS_EXACT = [
   'financial_tracker_goals',
   'financial_tracker_profile',
   'financial_tracker_theme',
+  'fanplanner_card_edition',
+  'fanplanner_chat_edition',
   'financial_tracker_tokens',
   'financial_tracker_usage',
   'financial_tracker_device_uuid',

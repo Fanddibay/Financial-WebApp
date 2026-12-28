@@ -1,0 +1,422 @@
+/* Each preview owns its own palette. Only an active license sets it on the app. */
+[data-edition] {
+  --foil: #ffdda2;
+  --metal: linear-gradient(114deg, #e1b46c, #ffe6b3 46%, #efc583 79%, #dfad63);
+  --night:
+    radial-gradient(ellipse at 83% 10%, var(--aura), transparent 66%),
+    linear-gradient(116deg, var(--deep), var(--mid));
+}
+[data-edition='onyx'] {
+  --deep: #191818;
+  --mid: #2d2420;
+  --aura: #584639;
+  --accent: #745024;
+  --wash: #f6efe4;
+}
+[data-edition='jade'] {
+  --deep: #071e20;
+  --mid: #123735;
+  --aura: #24645a;
+  --accent: #13564d;
+  --wash: #e7f2eb;
+}
+[data-edition='merlot'] {
+  --deep: #2a1321;
+  --mid: #471a2f;
+  --aura: #84405b;
+  --accent: #822845;
+  --wash: #faeaef;
+}
+/* Limit even white and neon swatches to dark surfaces with readable gold lettering. */
+[data-edition='custom'] {
+  --deep: color-mix(in srgb, var(--custom-tone) 14%, #08090f);
+  --mid: color-mix(in srgb, var(--custom-tone) 24%, #090910);
+  --aura: color-mix(in srgb, var(--custom-tone) 33%, #0b0d12);
+  --accent: color-mix(in srgb, var(--custom-tone) 40%, #050509);
+  --wash: color-mix(in srgb, var(--custom-tone) 9%, white);
+}
+:is(.app-shell, .chat-panel, .theme-picker, .membership)[data-edition] {
+  --coffee: var(--accent);
+}
+.dark :is(.app-shell, .chat-panel, .theme-picker, .membership)[data-edition] {
+  --coffee: var(--foil);
+  --wash: color-mix(in srgb, var(--mid) 62%, #393530);
+}
+.app-shell[data-edition] .app-header {
+  border-bottom-color: color-mix(in srgb, #c19758 44%, var(--line));
+}
+.wordmark-tier {
+  display: block;
+  font:
+    730 9px/1.1 'Inter Variable',
+    sans-serif;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--coffee);
+  margin: 4px 0 0 1px;
+}
+[data-edition] .wordmark img {
+  border-radius: 32%;
+  box-shadow: 0 0 0 1px #c8a66d;
+}
+[data-edition] .app-header .subscribed {
+  background: var(--night);
+  background-clip: padding-box;
+  background-repeat: no-repeat;
+  color: var(--foil);
+}
+[data-edition] .subscribed svg {
+  fill: #ffda8c28;
+  stroke-width: 1.8;
+}
+[data-edition] .header-avatar {
+  background: var(--metal) padding-box;
+  box-shadow: inset 0 0 0 1px #9b702c;
+}
+[data-edition] .header-avatar span {
+  border-radius: 50%;
+  border: 2px solid transparent;
+  overflow: hidden;
+}
+[data-edition] .header-avatar.router-link-active {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+[data-edition] .header-avatar img {
+  border-radius: 50%;
+}
+[data-edition] .app-nav button[aria-current] {
+  background: var(--wash);
+  color: var(--coffee);
+}
+.app-shell[data-edition] .overview .quick button > span {
+  background: var(--wash);
+  color: var(--coffee);
+  box-shadow: inset 0 0 0 1px #b08a552b;
+}
+[data-edition] .planner-links {
+  border-color: color-mix(in srgb, var(--line), #bc9555 35%);
+  background: linear-gradient(
+    118deg,
+    var(--paper) 30%,
+    color-mix(in srgb, var(--wash), var(--paper) 35%)
+  );
+}
+[data-edition] .planner-links a span {
+  color: var(--coffee);
+}
+.app-shell[data-edition]
+  :is(
+    .balance,
+    .profile-page .identity,
+    .funds .assets-summary,
+    .planner .plan-hero,
+    .calendar-paper .calendar-sums
+  ) {
+  background: var(--night);
+  color: #fffaf3;
+  box-shadow:
+    inset 0 0 0 1px #dbb4786b,
+    0 7px 18px #351c0c14;
+}
+.app-shell[data-edition] :is(.balance, .identity, .assets-summary, .plan-hero) :focus-visible {
+  outline-color: var(--foil) !important;
+}
+.app-shell[data-edition] .identity .edit-box :focus-visible {
+  outline-color: var(--coffee) !important;
+}
+.summit-art {
+  position: absolute;
+  pointer-events: none;
+  inset: 0 0 0 auto;
+  z-index: -1;
+  width: 58%;
+  height: 100%;
+  background: url('./summit.svg') no-repeat right bottom/100% auto;
+  mask-image: linear-gradient(to right, transparent, #000 56%);
+}
+[data-edition] .balance .summit-art {
+  width: 55%;
+}
+[data-edition] .overview .balance {
+  border-radius: 24px;
+}
+[data-edition] .balance :is(.reveal, .today-count, .daily p:first-child, .today-link) {
+  color: var(--foil);
+}
+[data-edition] .balance .daily > div + div {
+  border-color: #ffe5b740;
+}
+[data-edition] .balance .period-strip {
+  background: #ffffff0f;
+  box-shadow: inset 0 0 0 1px #f8e5b621;
+}
+[data-edition] .balance .period-strip button {
+  color: #fff8e9;
+}
+[data-edition] .balance .period-strip button[aria-pressed='true'] {
+  color: #302013;
+  background: var(--metal);
+  box-shadow: 0 2px 7px #0b080827;
+}
+.app-shell[data-edition] .balance .today-link {
+  background: #ffffff14;
+}
+.app-shell[data-edition] .balance .today-link:hover {
+  background: #ffffff1c;
+}
+.app-shell[data-edition] .balance .reveal:hover {
+  background: #ffffff20;
+}
+[data-edition] .balance .today-link:hover {
+  text-decoration: underline;
+}
+[data-edition] .balance .total {
+  font-weight: 700;
+}
+[data-edition] .balance h2 svg {
+  color: var(--foil);
+}
+[data-edition] .profile-page .identity::before {
+  background: url('./summit.svg') no-repeat right bottom/auto 100%;
+  filter: none;
+  opacity: 0.77;
+  mask-image: linear-gradient(105deg, transparent 55%, #000 96%);
+  bottom: 47px;
+}
+[data-edition] .profile-page .identity {
+  padding-bottom: 4px;
+}
+[data-edition] .profile-page .identity:has(.edit-box) {
+  padding-bottom: 18px;
+}
+.member-heading {
+  color: var(--foil);
+  letter-spacing: 0.18em;
+  font:
+    700 10px/1.3 'Inter Variable',
+    sans-serif;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 19px;
+}
+.member-motif,
+.accent-stone {
+  display: inline-block;
+  background: var(--metal);
+  width: 10px;
+  height: 10px;
+  transform: rotate(45deg);
+  border-radius: 2px;
+}
+.member-motif {
+  box-shadow:
+    0 0 0 2px var(--mid),
+    0 0 0 3px #efc17d90;
+  margin-inline: 3px;
+}
+[data-edition] .identity .portrait {
+  border: 2px solid #f3d490;
+  box-shadow:
+    0 0 0 3px var(--deep),
+    0 0 0 4px #f9d994ab,
+    0 0 0 8px #ffda9e10;
+}
+[data-edition] .identity .person {
+  gap: 18px;
+}
+[data-edition] .identity .person h2 {
+  text-shadow: 0 1px 4px #100805;
+}
+[data-edition] .identity .person .plan {
+  color: var(--foil);
+  font-size: 12px;
+  gap: 4px;
+  text-align: left;
+  line-height: 1.25;
+}
+[data-edition] .identity .camera,
+[data-edition] .identity .edit {
+  background: var(--metal);
+  color: #2e1e16;
+  border-color: var(--deep);
+}
+[data-edition] .identity .edition-link {
+  display: flex;
+  min-height: 44px;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+  font-weight: 640;
+  font-size: 13px;
+  border-top: 1px solid #ffdda238;
+  margin-top: 18px;
+  color: var(--foil);
+}
+[data-edition] .accent-stone {
+  width: 12px;
+  height: 12px;
+  background: linear-gradient(140deg, var(--aura), var(--deep));
+  border: 1px solid #edcb8d;
+  margin: 0 3px;
+}
+[data-edition] .profile-page .symbol:not(.sage, .lilac) {
+  color: var(--coffee);
+  background: var(--wash);
+}
+[data-edition] .funds .assets-summary::before,
+[data-edition] .planner .plan-hero::before {
+  opacity: 0.22;
+  filter: brightness(3);
+}
+[data-edition] .funds .pocket-tabs button {
+  background: #ffffff12;
+  color: #fff6e9;
+}
+[data-edition] .funds .pocket-tabs button[aria-pressed='true'],
+[data-edition] .planner :is(.add-debt, .budget-edit) {
+  background: var(--metal);
+  color: #2b1c10;
+}
+[data-edition] .funds .pocket-tabs button[aria-pressed='true'] span {
+  color: #49341f;
+}
+[data-edition] .funds .allocation {
+  background: #ffffff30;
+}
+[data-edition] .funds .allocation i {
+  background: var(--metal);
+}
+[data-edition] .planner .dial:not(.over),
+[data-edition] .calendar-sums small {
+  color: var(--foil);
+}
+[data-edition] .planner .dial.over {
+  color: #ffb7a5;
+}
+[data-edition] .planner .plan-add,
+[data-edition] .funds .create-fund {
+  background: var(--night);
+  color: var(--foil);
+}
+@media (min-width: 641px) {
+  [data-edition] .balance .summit-art {
+    width: 58%;
+    background-size: 100% auto;
+    background-position: right bottom;
+    mask-image: linear-gradient(to right, transparent 12%, #000 58%);
+  }
+}
+@media (max-width: 1050px) {
+  .app-shell[data-edition] .app-nav {
+    --dock-surface: var(--night);
+    --dock-line: #dabe8952;
+  }
+  .app-shell[data-edition] .app-nav > div::before {
+    background: #fff1ce12;
+  }
+  .app-shell[data-edition] .app-nav > div > button {
+    background: none;
+    color: #f2e9df;
+  }
+  .app-shell[data-edition] .app-nav button[aria-current] {
+    color: var(--foil);
+  }
+  .app-shell[data-edition] .app-nav button[aria-current] svg {
+    fill: #f6cb7d32;
+  }
+  [data-edition] .app-nav :focus-visible {
+    outline-color: var(--foil) !important;
+  }
+}
+@media (min-width: 641px) {
+  .app-shell[data-edition] .identity::before {
+    width: min(64%, 315px);
+    left: auto;
+    mask-image: linear-gradient(100deg, transparent 18%, #000 85%);
+  }
+}
+@media (max-width: 640px) {
+  [data-edition] .overview .balance .summit-art {
+    height: 137px;
+    width: min(58%, 221px);
+    background-size: 100% auto;
+  }
+  [data-edition] .overview .balance .period-strip {
+    background: color-mix(in srgb, var(--deep), #fff 6%);
+    box-shadow: none;
+    border-top: 1px solid #ffe3af36;
+  }
+  .app-shell[data-edition] .overview .balance :is(.daily, .today-link) {
+    background: color-mix(in srgb, var(--deep), #fff 4%);
+    border-color: #ffdb9e24;
+  }
+  [data-edition] .overview .balance .today-link {
+    font-size: 13px;
+  }
+  [data-edition] .identity .person .plan svg:last-child {
+    display: none;
+  }
+  [data-edition] .profile-page .identity::before {
+    mask-image: linear-gradient(105deg, transparent 55%, #000 103%);
+  }
+}
+@media (max-width: 370px) {
+  [data-edition] .identity .person {
+    gap: 12px;
+  }
+  [data-edition] .identity .person .plan {
+    font-size: 11px;
+  }
+  [data-edition] .identity .person .plan svg {
+    flex-shrink: 0;
+  }
+  [data-edition] .identity .person h2 {
+    font-size: 18px;
+  }
+  .wordmark-tier {
+    font-size: 8px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .summit-art {
+    animation: golden-rise 0.56s var(--ease-out);
+  }
+  .pass-card::after {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 38%, #fff6d426, transparent 60%);
+    animation: gild 0.8s 0.1s ease-out both;
+  }
+  @keyframes gild {
+    from {
+      transform: translateX(-80%);
+    }
+    to {
+      transform: translateX(80%);
+    }
+  }
+  @keyframes golden-rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  [data-edition] .subscribed svg {
+    animation: crest-in 0.46s var(--ease-out);
+  }
+  @keyframes crest-in {
+    from {
+      opacity: 0.5;
+      transform: scale(0.75) rotate(-12deg);
+    }
+  }
+}

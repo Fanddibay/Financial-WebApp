@@ -14,6 +14,8 @@ import {
   requestPersistentStorage,
   startPwaSyncToCache,
 } from './utils/pwaDataSync'
+import { useMembershipStore, editionKey, chatEditionKey } from './stores/membership'
+import { useProfileStore, AVATAR_STORAGE_KEY } from './stores/profile'
 import { usePlannerStore } from './stores/planner'
 import { useTransactionStore } from './stores/transaction'
 import { useToastStore } from './stores/toast'
@@ -64,6 +66,10 @@ async function bootstrap() {
   window.addEventListener('storage', (event) => {
     try {
       tokenStore.onStorageChange(event)
+      if (event.key === editionKey || event.key === chatEditionKey || !event.key) {
+        useMembershipStore().reload()
+      }
+      if (event.key === AVATAR_STORAGE_KEY || !event.key) useProfileStore().reloadAvatar()
       if (event.key === keys.plans || !event.key) usePlannerStore().refresh()
       if (event.key === keys.transactions) void transactions.fetchTransactions()
       if (event.key === keys.pockets) pocketStore.fetchPockets()

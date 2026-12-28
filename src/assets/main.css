@@ -128,86 +128,11 @@
 .header-avatar.router-link-active { box-shadow: 0 0 0 2px var(--coffee) }
 .header-control:hover, .header-avatar:hover { box-shadow: 0 0 0 2px var(--line) }
 .header-tools { gap: 4px }
-.app-nav {
-  position: fixed;
-  z-index: 40;
-  top: var(--safe-top);
-  left: calc(var(--page-edge) + clamp(180px, 16vw, 250px));
-}
-.app-nav > div { height: var(--bar); gap: 4px }
-.app-nav button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border-radius: 99px;
-  font-size: 14px;
-  font-weight: 550;
-  color: var(--muted);
-  padding: 11px clamp(12px, 1.05vw, 18px);
-}
-.app-nav button:hover, .app-nav button[aria-current] { color: var(--ink); background: var(--subtle) }
-.app-nav button[aria-current] { font-weight: 675 }
-.app-nav button[aria-current] svg { stroke-width: 2.2 }
 .dark .wordmark img { box-shadow: 0 0 0 1px var(--line); border-radius: 32% }
-.nav-create { position: fixed; right: calc(var(--page-edge) + 200px) }
-.nav-create button, .nav-create button:hover {
-  color: var(--paper);
-  background: var(--ink);
-  padding: 12px 19px;
-  font-weight: 600;
-}
-.nav-create button:hover { opacity: .88 }
 :focus-visible:not([tabindex="-1"]) { outline: 3px solid var(--coffee) !important; outline-offset: 3px }
 :where(.dark) .text-brand:not(.bg-brand) { color: var(--coffee) }
-@media (min-width: 1051px) and (max-width: 1240px) {
-  .nav-create button { width: 44px; height: 44px; font-size: 0; gap: 0; padding: 0 }
-}
-@media (max-width: 1150px) {
-  .app-nav > div { gap: 0 }
-  .app-nav button { padding-inline: 11px; font-size: 13px }
-
-}
 @media (max-width: 1050px) {
   :root { --bar: 68px; --page-edge: max(16px, 4.5vw, var(--safe-side)) }
-  .app-nav {
-    position: relative;
-    flex: none;
-    inset: auto;
-    width: min(calc(100% - 24px), 440px);
-    margin: 5px auto max(10px, var(--safe-bottom));
-    border-radius: 40px;
-    border: 1px solid var(--line);
-    background: var(--paper);
-    box-shadow: 0 6px 24px #37251015, 0 2px 6px #37251008;
-  }
-  .app-nav > div {
-    height: 68px;
-    padding-inline: 6px;
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0,1fr));
-    justify-items: center;
-  }
-  .app-nav button {
-    padding: 4px;
-    width: 100%;
-    font-size: clamp(9px, 2.6vw, 11px);
-    flex-direction: column;
-    gap: 3px;
-    min-height: 48px;
-  }
-  .app-nav > div > button:is(:hover,[aria-current]) { background: transparent }
-  .app-nav button[aria-current] svg { fill: color-mix(in srgb, var(--coffee) 18%, transparent) }
-  .nav-create { position: static }
-  .nav-create button, .nav-create button:hover {
-    padding: 0;
-    font-size: 0;
-    gap: 0;
-    height: 50px;
-    width: 50px;
-  }
-  .app-nav svg { width: 22px; height: 22px }
-  .nav-create svg { width: 26px; height: 26px }
   .app-shell[data-screen^="transaction-"] :is(.app-nav, .chat-button, .app-header),
   .app-shell[data-screen="receipt-scan"] :is(.app-nav, .chat-button, .app-header) { display: none }
   .app-shell[data-screen^="transaction-"] .fp-page,
@@ -302,40 +227,9 @@
 /* Chart.js updates its pixel dimensions one frame after the grid resizes. */
 .card canvas { max-width: 100% }
 
-/* The capsule occupies its own row so controls never sit underneath it. */
-@media (max-width: 1050px) {
-  .app-nav > div::before {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    pointer-events: none;
-    left: 6px;
-    top: 7px;
-    bottom: 7px;
-    width: calc((100% - 12px) / 5);
-    border-radius: 30px;
-    background: var(--subtle);
-    opacity: 0;
-    transform: translateX(var(--active-offset, 0%));
-    transition: transform .32s var(--ease-out), opacity .16s;
-  }
-  .app-nav[data-tab="home"] { --active-offset: 0% }
-  .app-nav[data-tab="pockets"] { --active-offset: 100% }
-  .app-nav[data-tab="transactions"] { --active-offset: 300% }
-  .app-nav[data-tab="profile"] { --active-offset: 400% }
-  .app-nav:is([data-tab="home"], [data-tab="pockets"], [data-tab="transactions"], [data-tab="profile"]) > div::before { opacity: 1 }
-  .app-nav .nav-create { z-index: 1 }
-  .app-nav button { touch-action: manipulation }
-}
 @media (max-width: 1050px) and (max-height: 510px) and (orientation: landscape) {
   :root { --bar: 50px }
-  .app-nav { margin-top: 2px; margin-bottom: max(4px, var(--safe-bottom)) }
-  .app-nav > div { height: 50px }
-  .app-nav > div::before { inset-block: 3px }
-  .app-nav > div > button { gap: 1px; min-height: 44px; font-size: 10px }
-  .app-nav > div > button svg { width: 18px; height: 18px }
   .header-control, .header-avatar { width: 44px; height: 44px }
-  .nav-create button, .nav-create button:hover { height: 44px; width: 44px }
   .dialog-overlay { padding-inline: var(--safe-side) }
   .sheet-header, .sheet-footer { padding-block: 8px }
   .sheet-body:has(.method) { padding-block: 10px }
@@ -404,7 +298,7 @@
   transition-property: border-color, box-shadow;
 }
 @media (max-width: 1050px) {
-  [data-keyboard] .app-nav { display: none }
+  [data-keyboard] :is(.app-nav, .chat-button) { display: none }
 }
 @media (max-height: 510px) and (orientation: landscape) {
   /* With a landscape keyboard, headers and footers can consume the whole sheet. */
@@ -485,12 +379,6 @@
   padding:10px 4px; font-size:13px; font-weight:600; overflow-wrap:anywhere;
 }
 .touch-choice button[aria-pressed=true] { border-color:var(--ink); background:var(--ink); color:var(--paper) }
-@media (max-width: 639px) {
-  .nav-create button, .nav-create button:hover { box-shadow: 0 3px 8px #211d171c, 0 0 0 4px var(--paper) }
-  .app-nav > div::before { background: color-mix(in srgb, var(--latte) 36%,var(--paper)) }
-  .nav-create button:active svg { transform: rotate(32deg) }
-  .nav-create button svg { transition: transform .16s var(--ease-out) }
-}
 @media (prefers-reduced-motion:no-preference) {
   .money-reveal { animation: amount-in .18s var(--ease-out) }
   @keyframes amount-in { from { opacity:.55; transform:translateY(4px) } }

@@ -181,14 +181,15 @@
   .quick button { flex: 1 }
 }
 @media (max-width: 640px) {
-  .overview { gap: 14px; padding-top: 18px }
+  .overview { gap: 12px; padding-top: 16px }
   .card, .balance { border-radius: 19px }
-  .balance-body { min-height: 0; padding: 20px 20px 0 }
+  .overview .recent { padding-top: 12px }
+  .balance-body { min-height: 0; padding: 16px 20px 0 }
   .total { font-size: min(7.15cqw, 34px); margin: 10px 0 4px; max-width: 67% }
   .total.long-total { font-size: 4.9cqw }
   .bank-cards { width: max(49%, 164px); top: -2%; right: min(-9%, calc(39% - 164px)); height: 100%; background-position: right top }
   .period-strip {
-    max-width:none; margin:18px -20px 0; padding:6px 12px; background:#f8eee4;
+    max-width:none; margin:14px -20px 0; padding:6px 12px; background:#f8eee4;
     border-radius:0;
   }
   .period-strip button { font-size:13px }
@@ -218,5 +219,9 @@
   .card h2 > svg { display: none }
   .card h2 { font-size: 15px }
   .quick button { font-size: 12px }
-  .balance-body { padding-top: 16px }
+}
+@media (max-width: 640px) and (max-height: 760px) {
+  .overview { gap: 10px; padding-top: 12px }
+  .overview .planner-links { padding-block: 10px }
+  .quick button { padding-block: 0; gap: 4px }
 }

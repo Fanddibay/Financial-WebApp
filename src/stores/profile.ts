@@ -1,8 +1,10 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useTokenStore } from './token'
+import { companionAvatar, isPortrait, readPortrait } from '@/data/premiumAvatars'
 
 const STORAGE_KEY = 'financial_tracker_profile'
-const AVATAR_STORAGE_KEY = 'financial_tracker_avatar'
+export const AVATAR_STORAGE_KEY = 'financial_tracker_avatar'
 
 export type NotificationFrequency = 'daily' | 'weekly' | 'monthly' | 'custom'
 
@@ -54,8 +56,15 @@ export const useProfileStore = defineStore('profile', () => {
           phone: (rest.phone as string) ?? '',
           notificationsEnabled: rest.notificationsEnabled === true,
           notificationFrequency: (rest.notificationFrequency as NotificationFrequency) ?? 'daily',
-          notificationCustomDays: typeof rest.notificationCustomDays === 'number' ? Math.max(1, Math.min(365, rest.notificationCustomDays)) : 3,
-          notificationTime: typeof rest.notificationTime === 'string' && /^\d{2}:\d{2}$/.test(rest.notificationTime as string) ? (rest.notificationTime as string) : '09:00',
+          notificationCustomDays:
+            typeof rest.notificationCustomDays === 'number'
+              ? Math.max(1, Math.min(365, rest.notificationCustomDays))
+              : 3,
+          notificationTime:
+            typeof rest.notificationTime === 'string' &&
+            /^\d{2}:\d{2}$/.test(rest.notificationTime as string)
+              ? (rest.notificationTime as string)
+              : '09:00',
           avatar: getStoredAvatar(),
           showBalance: (rest.showBalance as boolean) ?? false,
         }
@@ -77,10 +86,31 @@ export const useProfileStore = defineStore('profile', () => {
 
   const profile = ref<Profile>(getInitialProfile())
 
+  const token = useTokenStore()
+  const avatarUrl = computed(() => {
+    const value = profile.value.avatar || ''
+    if (isPortrait(value)) {
+      const preset = readPortrait(value)
+      return token.isLicenseActive && preset ? companionAvatar(preset.id, preset.tone) : ''
+    }
+    // Retire the original 100x100 gallery without deleting stored photos.
+    return value.startsWith(
+      'data:image/svg+xml,' +
+        encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'),
+    )
+      ? ''
+      : value
+  })
   function updateProfile(updates: Partial<Profile>) {
+    if (
+      updates.avatar &&
+      isPortrait(updates.avatar) &&
+      (!token.isLicenseActive || !readPortrait(updates.avatar))
+    )
+      return false
     if (updates.avatar !== undefined && !setStoredAvatar(updates.avatar)) return false
     profile.value = { ...profile.value, ...updates }
-    saveProfile()
+    if (Object.keys(updates).some((key) => key !== 'avatar')) saveProfile()
     return true
   }
 
@@ -97,8 +127,13 @@ export const useProfileStore = defineStore('profile', () => {
 
   return {
     profile,
+    avatarUrl,
+    reloadAvatar: () => {
+      profile.value.avatar = getStoredAvatar()
+    },
     updateProfile,
-    reloadProfile: () => { profile.value = getInitialProfile() },
+    reloadProfile: () => {
+      profile.value = getInitialProfile()
+    },
   }
 })
-

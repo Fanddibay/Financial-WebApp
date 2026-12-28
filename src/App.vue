@@ -11,11 +11,19 @@ import { useI18n } from 'vue-i18n'
 import BottomNav from '@/components/navigation/BottomNav.vue'
 import AdminBottomNav from '@/components/admin/AdminBottomNav.vue'
 import ChatWindow from '@/components/chat/ChatWindow.vue'
+import ChatButton from '@/components/chat/ChatButton.vue'
 import Toast from '@/components/ui/Toast.vue'
 import PaymentMethodModal from '@/components/profile/PaymentMethodModal.vue'
 import ManualPaymentModal from '@/components/profile/ManualPaymentModal.vue'
 import { usePaymentModalStore } from '@/stores/paymentModal'
 
+import { themeAttrs, useMembershipStore } from '@/stores/membership'
+import MembershipSheet from '@/components/profile/MembershipSheet.vue'
+import '@/assets/navigation.css'
+import '@/assets/membership.css'
+import AvatarPickerModal from '@/components/profile/AvatarPickerModal.vue'
+
+const member = useMembershipStore()
 const route = useRoute()
 useKeyboardViewport()
 const { content, motion } = usePageMotion()
@@ -76,14 +84,14 @@ const showAdminNav = computed(() => {
 </script>
 
 <template>
-  <div :lang="locale" :data-screen="route.name" class="app-shell flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 transition-colors dark:bg-slate-900 dark:text-slate-100">
+  <div :lang="locale" :data-screen="route.name" v-bind="themeAttrs(isAdminRoute ? undefined : member.theme)" class="app-shell flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 transition-colors dark:bg-slate-900 dark:text-slate-100">
     <a href="#main-content" class="skip-link" @click.prevent="content?.focus()">{{ t('access.skip') }}</a>
     <AppHeader v-if="showAppHeader" class="shrink-0" />
     <main ref="content" id="main-content" tabindex="-1" :data-motion="isAdminRoute ? undefined : motion" class="min-h-0 flex-1 overflow-y-auto">
       <RouterView />
     </main>
 
-    <!-- Bottom Navigation - show regular nav or admin nav -->
+    <ChatButton v-if="!isAdminRoute" />
     <BottomNav v-if="!isAdminRoute" />
     <AdminBottomNav v-if="showAdminNav" />
 
@@ -94,6 +102,9 @@ const showAdminNav = computed(() => {
 
     <!-- Toast Notifications -->
     <Toast />
+
+    <MembershipSheet v-if="!isAdminRoute" />
+    <AvatarPickerModal v-if="!isAdminRoute" :is-open="member.picker" @close="member.picker = false" />
 
     <!-- Global Payment Modals (Upgrade to Pro from anywhere) -->
     <PaymentMethodModal

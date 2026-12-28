@@ -69,8 +69,9 @@ function openAddModal() {
       </button>
 
       <div class="nav-create">
-        <button :aria-label="t('nav.add')" @click="openAddModal">
-          <Plus :size="20" />{{ t('nav.add') }}
+        <button type="button" aria-haspopup="dialog" :aria-expanded="showAddModal"
+          :aria-label="t('nav.add')" :title="t('nav.add')" @click="openAddModal">
+          <Plus aria-hidden="true" :size="22" /><span>{{ t('nav.add') }}</span>
         </button>
       </div>
 

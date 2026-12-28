@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMembershipStore } from '@/stores/membership'
 import { useToastStore } from '@/stores/toast'
 import { forPeriod, cashflow, type Period } from '@/utils/ledgerRange'
 import { computed, onMounted, provide, ref, watch } from 'vue'
@@ -28,6 +29,7 @@ const { t, locale } = useI18n()
 const { greeting } = useGreeting()
 const router = useRouter()
 const profileStore = useProfileStore()
+const member = useMembershipStore()
 const goalStore = useGoalStore()
 
 const {
@@ -143,7 +145,8 @@ onMounted(() => {
     </div>
 
     <div class="balance" role="region" :aria-label="t('home.totalBalance')">
-      <div class="bank-cards" aria-hidden="true"></div>
+      <div v-if="member.edition" class="summit-art" aria-hidden="true"></div>
+      <div v-else class="bank-cards" aria-hidden="true"></div>
       <div class="balance-body">
         <div class="flex items-center gap-2">
           <h2 class="flex items-center gap-2"><Wallet :size="19" />{{ t('home.totalBalance') }}</h2>

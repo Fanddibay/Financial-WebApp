@@ -253,7 +253,7 @@ function handleImportError(message: string) {
     showNotification('error', message)
 }
 
-const avatarUrl = computed(() => profileStore.profile.avatar ?? '')
+const avatarUrl = computed(() => profileStore.avatarUrl)
 const displayName = computed(() => profileStore.profile.name || 'User')
 const showAvatarPicker = ref(false)
 
